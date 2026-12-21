@@ -1,0 +1,13 @@
+[package]
+name = "mixart-render"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Lab: render a mixart SVG to PNG (pure Rust, resvg)"
+publish = false
+
+[dependencies]
+resvg = { version = "=0.45.1", default-features = false, features = ["text"] }
+
+[profile.release]
+opt-level = 3

@@ -382,7 +382,7 @@ if $stage == "all" or $stage == "timeline" then
           $end = max($end, $cur + $p.offset_s + $d)
         end
         if $l.sting != nil then
-          push($sources, src(loop_file("glock", $l.sting), $cur, $BAR, -6, 0, 0.3))
+          push($sources, src(loop_file("glock", $l.sting), $cur, $BAR, -6 + ($song.music_db ?? 0), 0, 0.3))
           $end = max($end, $cur + $BAR)
         end
       end
@@ -403,7 +403,7 @@ if $stage == "all" or $stage == "timeline" then
           $to = $cut - $bt
           $fo = min(0.02, $to / 2)
         end
-        push($sources, src(loop_file($ly[0], $ch), $bt, $to, $ly[1], 0, $fo))
+        push($sources, src(loop_file($ly[0], $ch), $bt, $to, $ly[1] + ($song.music_db ?? 0), 0, $fo))
       end
     end
     push($marks, {section: $s.name, at_s: $start, bars: $bars})

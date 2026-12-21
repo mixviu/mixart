@@ -11,6 +11,8 @@
 -- Each line starts on a half-bar; the speech sets the length (no time-stretching).
 {
   bpm: 96,
+  -- the backing, in dB, on top of each loop's level (Mark, 2026-12-21: music down)
+  music_db: -5,
   master: {integrated_lufs: -15, true_peak_dbtp: -1.5},
   sections: [
     {name: "cold open", style: "drone", chords: ["Am"], min_bars: 4, lines: [
@@ -71,10 +73,10 @@
       {sfx: "skid", hold_s: 0.9}
     ]},
     {name: "bridge", style: "bridge", chords: ["F", "G", "Am", "Am"], min_bars: 8, lines: [
-      {who: "NELL", text: "As a long-time resident", echo: ["KAI", "FEDBOOK", "GRUBBY"]},
-      {who: "NELL", text: "I believe the community", echo: ["KAI", "FEDBOOK", "GRUBBY"]},
-      {who: "NELL", text: "deserves a modern, connected...", echo: ["KAI", "FEDBOOK", "GRUBBY"]},
-      {who: "NELL", text: "payments precinct.", echo: ["KAI", "FEDBOOK", "GRUBBY"], rest_beats: 2},
+      {who: "NELL", text: "As a long-time resident"},
+      {who: "NELL", text: "I believe the community"},
+      {who: "NELL", text: "deserves a modern, connected..."},
+      {who: "NELL", text: "payments precinct.", rest_beats: 2},
       {who: "TEO", text: "One man lifts his hand. His earbud blinks."},
       {who: "TEO", text: "He puts it down again. Nobody thinks."}
     ]},

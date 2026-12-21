@@ -40,7 +40,7 @@ Shared reference (method, Mix rules, asset types, pitfalls): [the Lemnos ai.txt]
    bokeh.
 4. `mix shot.mix render`: renders `video.webm` (AV1, 10 Mbit/s target).
    On the test desk (AMD Radeon 8060S, 8 cores) this took 23 min for 300
-   frames, against about 3 min for spike 001: depth of field, fog, glow and
+   frames, against about 3 min for the first, withdrawn test: depth of field, fog, glow and
    particles at 4K are much heavier. The result is about 6.8 MB.
 5. Check: `ffprobe` shows av1 3840x2160, 10 s. Frames at 1 s (eye dark, ring
    cool grey-white), 4 s (eye red, red light inside the ring) and 9 s (close
@@ -112,6 +112,5 @@ and build on; please keep the mascot recognisably MixViu's.
 
 ## See Also
 
-- [Spike 001: a skinned character](../001-effectcraft-fox/ai.txt)
 - [Spike 003: the first strike](../003-first-strike/ai.txt)
 - The mascot in the MixViu repo: https://github.com/mixviu/mixviu/tree/main/share/brand

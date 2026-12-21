@@ -133,4 +133,3 @@ OR Apache-2.0. The mascot ring is the MixViu mascot (MIT OR Apache-2.0).
 ## See Also
 
 - [Spike 002: the forge wakes (the mascot and the forge set)](../002-forge-wakes/ai.txt)
-- [Spike 001: a skinned character](../001-effectcraft-fox/ai.txt)

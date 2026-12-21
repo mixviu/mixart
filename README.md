@@ -1,5 +1,13 @@
 # mixart
 
+> **Every asset you can download from mixart is CC0 1.0: public domain,
+> completely free to use, change and regenerate, for any purpose, with or
+> without credit.** Every asset is our own work and ships with the script or
+> notes that made it, so anyone can make it again. Every asset is stored in
+> royalty-free formats only: **AVIF** images, **Opus** audio, and **AV1 video
+> with Opus audio in WebM**. No third-party material, no patent-encumbered
+> codecs, no exceptions.
+
 Original art for [MixViu](https://github.com/mixviu/mixviu), released into the
 **public domain** under [CC0 1.0](LICENSE). Use it for anything, anywhere, with
 or without credit.

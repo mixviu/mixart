@@ -468,13 +468,13 @@
         ],
         [
           "Render, GPU (AV1 WebM)",
-          "23 min 11 s for 300 frames (about 4.6 s a frame), against 173 s for spike 001 on the same desk: depth of field, fog, glow and particles at 4K are far heavier than a lit model"
+          "23 min 11 s for 300 frames (about 4.6 s a frame), against 173 s for the first, withdrawn test on the same desk: depth of field, fog, glow and particles at 4K are far heavier than a lit model"
         ]
       ],
       "notes": [
         "The look took five preview rounds of a couple of seconds each: cheap iteration is the point of scripting the shot.",
         "The fire is a flat glowing panel, not animated flame. Good enough behind a soft focus, not up close.",
-        "The render is slow next to spike 001 (23 min against 3). Which layer costs most (fog, glow, particles or depth of field) is not measured yet: the next spike should time them one by one."
+        "The render is slow next to the first, withdrawn test (23 min against 3). Which layer costs most (fog, glow, particles or depth of field) is not measured yet: the next spike should time them one by one."
       ],
       "poster": "poster.avif",
       "question": "Can EffectCraft, driven by a Mix script, make a shot that looks like a film and not a tech demo?",
@@ -504,110 +504,6 @@
       "title": "Spike 002: the forge wakes",
       "verdict": "pass",
       "video": "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/002-forge-wakes.webm"
-    },
-    {
-      "credits": [
-        "Fox model by PixelMannen (CC0 1.0); rigging and animation by tomkranis (CC BY 4.0); glTF conversion by @AsoboStudio and @scurest (CC BY 4.0). From the Khronos glTF Sample Assets."
-      ],
-      "date": "2026-12-17",
-      "engine": "EffectCraft 0.26.0, headless",
-      "files": [
-        [
-          "shot.mix",
-          "The shot: `mix shot.mix preview` builds it and saves a contact sheet; `mix shot.mix render` also renders 4K AV1 WebM."
-        ],
-        [
-          "mcp_drive.mix",
-          "The MCP stdio client, in Mix: starts `effectcraft-cli --gpu mcp`, sends each step after the last reply and logs everything to a JSONL transcript. Shared by every spike."
-        ]
-      ],
-      "howto": [
-        "The whole shot is one Mix script, `shot.mix`. It makes a list of steps, each one an EffectCraft engine command or MCP tool call, writes them to a plan file and hands it to `mcp_drive.mix`, which runs `effectcraft-cli --gpu mcp` and sends the steps one at a time.",
-        "The steps make a 4K comp on the advanced 3D renderer, a 14000-wide ground plane, an ambient fill and a warm spotlight that casts shadows, and load `Fox.glb` with `layer.newModel`. Setting `geometryOptions/animation` to 2 picks the model's Walk clip.",
-        "A two-node 35 mm camera gets two position keyframes, eased with `keys.setEase`, for a dolly and arc round the fox. A text layer fades in and out on opacity keyframes.",
-        "The script saves `spike.ecproj` and asks for a contact sheet (`render_preview`), so the shot can be checked in about a second. `mix shot.mix render` then renders the saved project with `effectcraft-cli render` as AV1 WebM on the GPU."
-      ],
-      "id": "001-effectcraft-fox",
-      "kind": "spike",
-      "log": [
-        [
-          "added",
-          "10 s of 3840 × 2160 at 30 fps as AV1 WebM, rendered with no ffmpeg."
-        ],
-        [
-          "measured",
-          "Build and preview in about 1 s for all 20 calls."
-        ],
-        [
-          "found",
-          "A skinned glTF clip plays frame by frame, and eased camera keyframes land exactly on their path."
-        ],
-        [
-          "fixed",
-          "GPU rendering on the test desk (it had no Radeon Vulkan driver): the H.264 render went from 194 s to 38 s."
-        ],
-        [
-          "next",
-          "Try a cyclops of our own instead of the sample fox."
-        ]
-      ],
-      "measures": [
-        [
-          "Build and preview",
-          "about 1 s for all 20 calls"
-        ],
-        [
-          "Render, GPU (AV1 WebM)",
-          "173 s: the GPU renders the frames in 45 s; the software AV1 encoder takes the rest"
-        ],
-        [
-          "Render, GPU (H.264, for comparison)",
-          "38 s, 8 frames a second"
-        ],
-        [
-          "Render, CPU (H.264)",
-          "194 s, 1.5 frames a second"
-        ],
-        [
-          "GPU vs CPU per 4K frame",
-          "147 ms vs 796 ms (5.4×), identical pixels"
-        ]
-      ],
-      "notes": [
-        "The skinned clip really plays: the legs move through the walk cycle from frame to frame, not just the camera.",
-        "Keyframes need the property's stopwatch on first; the MCP add_keyframe tool does that for you.",
-        "The video is AV1 only: open, royalty-free and native in current browsers, with no extra codecs.",
-        "No live loop, so this route suits the film, not the interactive lesson.",
-        "Not in mixart: the Khronos Fox model is partly CC BY 4.0, so the model, poster and video stay out of this CC0 project. Fetch the Fox from the Khronos glTF-Sample-Assets repository and rerun shot.mix to make it again."
-      ],
-      "poster": null,
-      "question": "Can a Mix script build and render a 4K shot in a third-party compositor over MCP, with no engine code of our own?",
-      "specs": [
-        [
-          "Resolution",
-          "3840 × 2160"
-        ],
-        [
-          "Frame rate",
-          "30 fps, 300 frames"
-        ],
-        [
-          "Length",
-          "10 s"
-        ],
-        [
-          "Video",
-          "AV1 Main in WebM, 10 Mbit/s, no ffmpeg (this shot has no sound)"
-        ],
-        [
-          "File",
-          "12.5 MB"
-        ]
-      ],
-      "summary": "One Mix script sends 20 MCP calls: a 4K comp, a ground plane, a cool fill and a warm forge spot that casts shadows, a skinned glTF character playing its walk clip, a camera on an eased dolly and arc, and a caption that fades in and out. Then it saves, previews and renders.",
-      "title": "Spike 001: a skinned character, a camera move and a caption at 4K",
-      "verdict": "pass",
-      "video": null
     },
     {
       "date": "2026-12-17",

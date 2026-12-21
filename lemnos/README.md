@@ -17,7 +17,6 @@ light, keyframe and expression is readable text. Start with
 | [004](spikes/004-changelog-card/ai.txt) | Can a changelog title card be made from data, encoded by MixViu's own av? | [webm](https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/004-changelog-card.webm) |
 | [003](spikes/003-first-strike/ai.txt) | Can synthesised sound drive the picture, in one WebM? | [webm](https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/003-first-strike.webm) |
 | [002](spikes/002-forge-wakes/ai.txt) | Does the forge wake: Ailien in 3D, fire, embers, fog, depth of field? | [webm](https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/002-forge-wakes.webm) |
-| [001](spikes/001-effectcraft-fox/ai.txt) | A skinned character, a camera move and a caption at 4K | not here (third-party model) |
 
 [feed.json](feed.json) has every spike in full: question, how-to, log,
 measurements and files. [report/](report/index.html) is the plan behind them.
@@ -32,6 +31,6 @@ checked by its `SHA256SUMS`.
 
 ## Licence
 
-CC0 1.0, like everything in mixart. Spike 001 used the Khronos glTF sample
-Fox, which is partly CC BY 4.0, so its model, poster and video are not
-included; its ai.txt says where to fetch the model to rebuild it.
+CC0 1.0, like everything in mixart: only our own work, no third-party assets.
+Spike numbering starts at 002 because the first test used a third-party
+model and was withdrawn.

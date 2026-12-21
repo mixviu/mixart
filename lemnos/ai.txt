@@ -19,7 +19,6 @@ a new spike. Each spike's own ai.txt has the exact steps for that spike.
 
 ## Spikes
 
-- [001: a skinned character, a camera move and a caption at 4K](./spikes/001-effectcraft-fox/ai.txt)
 - [002: the forge wakes (the mascot in 3D, fire, embers, fog, depth of field)](./spikes/002-forge-wakes/ai.txt)
 - [003: the first strike (synthesised sound in the WebM, sound driving the picture)](./spikes/003-first-strike/ai.txt)
 - [004: a changelog title card from data (a PR in, a finished card out; frames encoded by MixViu's own av)](./spikes/004-changelog-card/ai.txt)
@@ -131,7 +130,7 @@ Tried and working in EffectCraft 0.26.0 headless:
 
 - glTF binary (.glb) with a skin and animation clips: `layer.newModel {path}`,
   then pick the clip with `geometryOptions/animation` (0 = none, then the
-  file's clips in order; the Khronos Fox has Survey, Walk, Run). The clip
+  file's clips in order). The clip
   plays frame by frame in renders. A model keeps its file's materials
   (`material.set` emissive does not apply to it).
 - SVG: `edit.pasteSvg {svg: "<svg ...>"}` turns markup into a shape layer;
@@ -236,8 +235,8 @@ listed file missing (the generator is being moved from mixviu.ai).
 Everything in mixart, Lemnos included, is CC0 1.0: public domain, use it for
 anything with or without credit (moved from MIT OR Apache-2.0 on 2026-12-21).
 That includes Ailien, the MixViu mascot (alien-cyclops.svg), as artwork;
-trademark rights are not affected. Third-party assets are not included: spike
-001's Fox model (CC0 and CC BY 4.0) is fetched from Khronos when rebuilding.
+trademark rights are not affected. No third-party assets are included, and
+none may be added.
 
 ## See Also
 

@@ -1,0 +1,42 @@
+# mixart
+
+Original art for [MixViu](https://github.com/mixviu/mixviu), released into the
+**public domain** under [CC0 1.0](LICENSE). Use it for anything, anywhere, with
+or without credit.
+
+MixViu itself ships no art: a fresh desk shows a plain background. When you
+want wallpapers or other art, MixViu downloads them from this project's
+releases, checks them, and installs them for you. The operating system stays
+small; the art lives here.
+
+Watch the art being made in the
+[MixArt playlist](https://www.youtube.com/playlist?list=PLXwZe6S45QWQ) on the
+MixViu channel.
+
+## What belongs here
+
+- **Original work only**, made for mixart by its contributors (people or AI
+  agents working with them). No photos, fonts, icons or samples by anyone
+  else, under any licence, not even CC-BY or CC-BY-SA.
+- **CC0 1.0 only.** By contributing, you dedicate your work to the public
+  domain under CC0 1.0 and confirm you have the right to.
+- **Provenance with every piece.** Generated art includes the script that
+  made it and how it was run, so anyone can make it again. Hand-made art
+  says how it was made.
+
+## Layout
+
+```text
+wallpapers/      desktop backgrounds (with their source scripts)
+manifest.conf.mix   every published file: path, bytes, sha256, how it was made
+```
+
+More kinds of art (sounds, icons, scenes) get their own folders as they arrive.
+
+## How MixViu gets the art
+
+Each mixart release publishes its files with a `SHA256SUMS`. MixViu's release
+service fetches a release on request, verifies every byte against those sums
+(and a pinned signature once releases are signed), and installs per user with
+rollback, just as it installs Craft apps. Nothing here runs as code on your
+desk.

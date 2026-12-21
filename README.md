@@ -28,6 +28,10 @@ MixViu channel.
   else, under any licence, not even CC-BY or CC-BY-SA.
 - **CC0 1.0 only.** By contributing, you dedicate your work to the public
   domain under CC0 1.0 and confirm you have the right to.
+- **Contributions welcome, on these terms only.** People, and AI agents and
+  Ailien-driven MixViu systems working for them, may contribute pieces made
+  for mixart. Anything with any third-party claim is refused, whatever its
+  licence, and removed from history if it ever slips in.
 - **Provenance with every piece.** Generated art includes the script that
   made it and how it was run, so anyone can make it again. Hand-made art
   says how it was made.

@@ -6,7 +6,8 @@
 > notes that made it, so anyone can make it again. Every asset is stored in
 > royalty-free formats only: **AVIF** images, **Opus** audio, and **AV1 video
 > with Opus audio in WebM**. No third-party material, no patent-encumbered
-> codecs, no exceptions.
+> codecs. The one exception is lettering: a short list of fonts under the SIL
+> Open Font License may set the text in a piece (see [Fonts](#fonts)).
 
 Original art for [MixViu](https://github.com/mixviu/mixviu), released into the
 **public domain** under [CC0 1.0](LICENSE). Use it for anything, anywhere, with
@@ -24,8 +25,9 @@ MixViu channel (see [Releases and the playlist](#releases-and-the-playlist)).
 ## What belongs here
 
 - **Original work only**, made for mixart by its contributors (people or AI
-  agents working with them). No photos, fonts, icons or samples by anyone
-  else, under any licence, not even CC-BY or CC-BY-SA.
+  agents working with them). No photos, icons or samples by anyone else,
+  under any licence, not even CC-BY or CC-BY-SA. Fonts are the one
+  exception, and only those listed under [Fonts](#fonts).
 - **CC0 1.0 only.** By contributing, you dedicate your work to the public
   domain under CC0 1.0 and confirm you have the right to.
 - **Contributions welcome, on these terms only.** People, and AI agents and
@@ -35,6 +37,39 @@ MixViu channel (see [Releases and the playlist](#releases-and-the-playlist)).
 - **Provenance with every piece.** Generated art includes the script that
   made it and how it was run, so anyone can make it again. Hand-made art
   says how it was made.
+
+## Fonts
+
+Text drawn badly costs a piece its credibility, and a good typeface takes
+years to make. Until MixViu has a clean-room font family of its own, text in
+mixart may be set in these fonts, all under the
+[SIL Open Font License 1.1](https://openfontlicense.org):
+
+| Font | Use |
+|---|---|
+| Inter | titles, captions, interface text |
+| Noto Sans, Noto Sans Mono | wide script coverage, code |
+| Liberation Sans | metric-compatible fallback |
+| Adwaita Sans, Adwaita Mono | the GNOME desk look in demos |
+
+The rules:
+
+- **Only fonts on this list.** Adding one is a change to this README, with
+  its licence checked. OFL only: no proprietary, "free for personal use" or
+  unclear fonts.
+- **The pictures stay CC0.** The OFL covers the font files, not what you make
+  with them ([OFL FAQ 1.1](https://openfontlicense.org/ofl-faq/)), so a title
+  card set in Inter is still CC0. The fonts themselves stay OFL and are never
+  relicensed.
+- **Fonts are pinned, not committed.** A piece that sets text names each font
+  file in its notes with its source URL, version and sha256, and its script
+  fetches and checks them, so anyone can regenerate it exactly. Font files
+  never go into this repository.
+- **Credit in the notes.** Each piece lists the fonts it used and their
+  designers.
+- **Our own font, later.** A clean-room MixViu typeface, made in the open
+  here, is planned. When it is good enough it becomes the default, and this
+  list is meant to shrink.
 
 ## Layout
 

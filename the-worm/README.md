@@ -25,6 +25,7 @@ source/storyboard.html   the storyboard: 11 scenes, 74 panels, each an SVG drawi
 ep1/parse.mix            storyboard -> panels.json (the shot list as data)
 ep1/cast.conf.mix        who speaks with which voice
 ep1/score.conf.mix       the cue sheet: which sound when, and the music beds
+ep1/rigs.conf.mix        motion inside a panel: keys for the storyboard's data-layer parts
 ep1/voices.mix           every line through Google Cloud Text-to-Speech, cached
 ep1/sound.mix            every cue and bed, synthesised sample by sample in Mix
 ep1/build.mix            hub side: voices + sound + timing -> job.json, then ships it
@@ -48,7 +49,9 @@ the EffectCraft project, renders the frames and encodes. When the voices are
 made on one host and the film on another, `build.mix --host DESK` (the
 default stage, `all`) copies the job to the desk over ssh, runs `shoot.mix`
 there and fetches the film. The
-output is `worm.webm`: 4K AV1 video with Opus audio mastered to -14 LUFS.
+output is `worm.webm`: 4K AV1 video with Opus audio mastered to -15 LUFS.
+For a quick look at a few panels, add `--panels 1.7,1.8,1.9 --res half` to
+`build.mix`: a 1080p preview in about a minute. `--review` adds slates.
 Rendering needs no ffmpeg and no web browser.
 
 ## How it was made
@@ -68,8 +71,10 @@ Rendering needs no ffmpeg and no web browser.
 5. **Picture.** EffectCraft pastes each panel's SVG as vector shapes at 800 %
    (480x270 to 3840x2160). The SVG's text is rebuilt as text layers, and the
    camera note ("slow push in", "whip pan", "handheld") becomes keyframes.
-   Each panel also gets a slate, a scene title and a caption for every spoken
-   line, shown from the moment the line starts.
+   Marks meant only for the board (arrows, labels, speech the captions carry)
+   are left out. In 1.8 and 10.3 the parts that move are split into their own
+   layers and keyed from `rigs.conf.mix`. Each spoken line gets a caption,
+   shown from the moment the line starts.
 6. **Encode.** MixViu's `av` takes the PNG frames and every voice, cue and
    bed as one timeline, masters the audio and writes AV1/Opus WebM.
 

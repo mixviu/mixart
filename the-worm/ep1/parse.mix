@@ -1,9 +1,13 @@
 #!/opt/mix/bin/mix
--- version: 0.2.0
+-- version: 0.3.0
 -- The Worm, Ep. 1 animatic: storyboard HTML -> panels.json.
 --   mix parse.mix [storyboard.html]
 -- One row per panel: id, scene, tc (seconds), dur, shot, camera, tone,
--- dialogue [{who, text}], sfx, svg. The storyboard is the shot list.
+-- dialogue [{who, text}], sfx, svg, layers. The storyboard is the shot list.
+-- The film art leaves out board-only marks (data-guide: arrows, labels, speech
+-- text the captions already carry). Elements tagged data-layer="name" become
+-- their own SVG layers (same 480x270 viewBox, drawn above the art in order) for
+-- rigs.conf.mix to move; svg is the rest.
 $root = dirname(realpath(script_path()))
 $src = $root .. "/../source/storyboard.html"
 if len(args()) > 0 then
@@ -18,6 +22,38 @@ function strip_tags($s)
   return trim(re_replace($t, "\\s+", " "))
 end
 
+-- film art: {svg, layers: [{name, svg}], guides}
+function film($svg)
+  $head = re_find($svg, "<svg[^>]*>")[0].match
+  $base = $svg
+  $order = []
+  $parts = {}
+  $guides = 0
+  for $e in re_find($svg, "<text\\b[^>]*>[\\s\\S]*?</text>|<[a-z]+\\b[^>]*/>")
+    $el = $e.match
+    if contains($el, " data-guide=\"1\"") then
+      $base = replace($base, $el, "")
+      $guides = $guides + 1
+    else
+      $lm = re_find($el, " data-layer=\"([a-z0-9-]+)\"")
+      if len($lm) > 0 then
+        $name = $lm[0].groups[0]
+        $base = replace($base, $el, "")
+        if $parts[$name] == nil then
+          push($order, $name)
+          $parts[$name] = ""
+        end
+        $parts[$name] = $parts[$name] .. replace($el, $lm[0].match, "")
+      end
+    end
+  end
+  $layers = []
+  for $n in $order
+    push($layers, {name: $n, svg: $head .. $parts[$n] .. "</svg>"})
+  end
+  return {svg: $base, layers: $layers, guides: $guides}
+end
+
 function tc_secs($s)
   $p = split($s, ":")
   return to_number($p[0]) * 60 + to_number($p[1])
@@ -30,6 +66,7 @@ for $m in re_find($h, "<section class=\"scene\" id=\"sc-([^\"]+)\"><div class=\"
 end
 
 $panels = []
+$guides_total = 0
 $found = re_find($h, "<article class=\"panel\" id=\"p-([^\"]+)\">([\\s\\S]*?)</article>")
 for $m in $found
   $body = $m.groups[1]
@@ -66,9 +103,11 @@ for $m in $found
   if len($am) > 0 then
     $action = strip_tags($am[0].groups[0])
   end
+  $art = film($svg)
+  $guides_total = $guides_total + $art.guides
   push($panels, {id: $m.groups[0], scene: $scene, tc: tc_secs($tc), dur: to_number($dm[0].groups[0]),
     shot: $shot, camera: trim(re_replace($cam, "·\\s*[0-9.]+s\\s*$", "")), tone: $tone,
-    dialogue: $dlg, sfx: $sfx, action: $action, svg: $svg})
+    dialogue: $dlg, sfx: $sfx, action: $action, svg: $art.svg, layers: $art.layers})
 end
 
 -- Check the timecodes agree with the running sum of durations.
@@ -87,4 +126,4 @@ for $sc in $scenes
   push($sc_out, {id: $sc.id, title: $sc.title, logline: $sc.logline})
 end
 write_file($root .. "/panels.json", json_encode({scenes: $sc_out, panels: $panels, total: $t}))
-print(len($scenes) .. " scenes, " .. len($panels) .. " panels, " .. $t .. " s total, " .. $drift .. " timecode drifts")
+print(len($scenes) .. " scenes, " .. len($panels) .. " panels, " .. $t .. " s total, " .. $drift .. " timecode drifts, " .. $guides_total .. " guide marks left out")

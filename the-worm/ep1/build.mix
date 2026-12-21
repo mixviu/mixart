@@ -1,7 +1,12 @@
 #!/opt/mix/bin/mix
--- version: 0.1.0
+-- version: 0.2.0
 -- The Worm prototype, hub side: voices, sound and the job for the desk.
---   mix build.mix WORK_DIR [--scene CO|all] [--host DESK] [--stage local|ship|all]
+--   mix build.mix WORK_DIR [--scene CO|all | --panels 1.7,1.8,1.9] [--host DESK]
+--                 [--stage local|ship|all] [--res full|half] [--review] [--plates DIR]
+-- --panels cuts a short preview of just those panels (in board order); --res half
+-- renders 1920x1080 instead of 3840x2160; --review adds the slate and scene slugs.
+-- --plates DIR: a painted DIR/<panel>.png replaces that panel's SVG art (camera moves
+-- and captions stay; rigs and SVG text do not apply to a plate).
 -- local: Google TTS for every line (voices.mix, cached), every cue and bed
 --        synthesised in Mix (sound.mix), panel timing from the speech, and
 --        WORK_DIR/job.json (panels + av audio sources)
@@ -9,12 +14,16 @@
 --        picture, av render), fetch worm.webm and poster.avif back
 -- No ffmpeg, no browser: the picture is EffectCraft, the encode is MixViu's av.
 $here = dirname(realpath(script_path()))
-$g = getopt(args(), {scene: {arg: true}, host: {arg: true}, stage: {arg: true}})
+$g = getopt(args(), {scene: {arg: true}, panels: {arg: true}, host: {arg: true}, stage: {arg: true}, res: {arg: true}, review: {}, plates: {arg: true}})
 if len($g.rest) != 1 then raise("USAGE", "mix build.mix WORK_DIR [--scene CO] [--host DESK] [--stage local|ship|all]") end
 $work = $g.rest[0]
 mkdir($work)
 $work = realpath($work)
 $scene = $g.opts.scene ?? "CO"
+$only = if $g.opts.panels != nil then split($g.opts.panels, ",") else nil end
+if $only != nil then $scene = "all" end
+$res = $g.opts.res ?? "full"
+if $res != "full" and $res != "half" then raise("USAGE", "--res full|half") end
 $host = $g.opts.host
 $stage = $g.opts.stage ?? "all"
 if $host == nil and $stage != "local" then raise("USAGE", "--host DESK is needed to ship the job (or use --stage local and run shoot.mix yourself)") end
@@ -27,6 +36,7 @@ end
 $data = json_parse(read_file($here .. "/panels.json"))
 $cast = load_data($here .. "/cast.conf.mix")
 $score = load_data($here .. "/score.conf.mix")
+$rigs = load_data($here .. "/rigs.conf.mix")
 
 fn wav_s($path)
   return (stat($path).size - 44) / (48000 * 2)
@@ -37,6 +47,15 @@ end
 fn db($g)
   return 20 * log($g, 10)
 end
+-- PNG size from its IHDR chunk
+fn png_size($path)
+  $b = buffer(read_file_bytes($path, 32))
+  if buffer_get($b, 1) != 80 or buffer_get($b, 2) != 78 or buffer_get($b, 3) != 71 then raise("PLATE", $path .. ": not a PNG") end
+  $w = buffer_get($b, 16) * 16777216 + buffer_get($b, 17) * 65536 + buffer_get($b, 18) * 256 + buffer_get($b, 19)
+  $h = buffer_get($b, 20) * 16777216 + buffer_get($b, 21) * 65536 + buffer_get($b, 22) * 256 + buffer_get($b, 23)
+  return [$w, $h]
+end
+
 fn bed_kind($p)
   $o = $score.bed_override[$p.id]
   if $o != nil then return $o end
@@ -62,6 +81,7 @@ if $stage == "local" or $stage == "all" then
   $prev_scene = nil
   for $p in $data.panels
     if $scene != "all" and $p.scene != $scene then continue end
+    if $only != nil and not contains($only, $p.id) then continue end
     -- speech sets the beat: lead, lines with gaps, tail; never shorter than the board
     $lines = []
     $t = $v.lead_s
@@ -72,6 +92,26 @@ if $stage == "local" or $stage == "all" then
     end
     $need = if len($lines) > 0 then $t - $v.gap_s + $v.tail_s else 0 end
     $dur = frames(max($p.dur, $need))
+    -- a painted plate replaces the SVG art
+    $plate = nil
+    if $g.opts.plates != nil and is_file($g.opts.plates .. "/" .. $p.id .. ".png") then
+      mkdir($work .. "/plates")
+      run_argv_must(["cp", $g.opts.plates .. "/" .. $p.id .. ".png", $work .. "/plates/" .. $p.id .. ".png"])
+      $sz = png_size($work .. "/plates/" .. $p.id .. ".png")
+      $plate = {path: "plates/" .. $p.id .. ".png", w: $sz[0], h: $sz[1]}
+    end
+    -- a rig moves named layers on the board's clock
+    $rig = if $plate == nil then $rigs[$p.id] else nil end
+    if $rig != nil then
+      $names = []
+      for $l in $p.layers
+        push($names, $l.name)
+      end
+      for $k in keys($rig)
+        if not contains($names, $k) then raise("RIG", $p.id .. ": no data-layer " .. $k .. " in the storyboard") end
+      end
+      if $dur != $p.dur then raise("RIG", $p.id .. ": speech stretches the panel to " .. to_string($dur) .. " s; the rig is timed for " .. to_string($p.dur) .. " s") end
+    end
     -- cues: [name, at, every, gain]; a repeating cue runs to the panel's end
     for $c in $score.cues[$p.id] ?? []
       $len = wav_s($work .. "/audio/" .. $c[0] .. ".wav")
@@ -85,7 +125,7 @@ if $stage == "local" or $stage == "all" then
       end
     end
     push($panels, {id: $p.id, scene: $p.scene, title: $titles[$p.scene], first: $p.scene != $prev_scene, start: $at, dur: $dur,
-      shot: $p.shot, camera: $p.camera, svg: $p.svg, lines: $lines, cap_top: contains($score.cap_top, $p.id), bed: bed_kind($p)})
+      shot: $p.shot, camera: $p.camera, svg: $p.svg, layers: if $plate == nil then $p.layers else [] end, rig: $rig, plate: $plate, lines: $lines, cap_top: contains($score.cap_top, $p.id), bed: bed_kind($p)})
     $prev_scene = $p.scene
     $at = $at + $dur
   end
@@ -112,12 +152,15 @@ if $stage == "local" or $stage == "all" then
 end
 
 if $stage == "ship" or $stage == "all" then
-  $remote = "/var/tmp/the-worm-" .. lower($scene)
+  $remote = "/var/tmp/the-worm-" .. (if $only != nil then "preview" else lower($scene) end)
   run_argv_must(["ssh", $host, "mkdir -p " .. $remote], {timeout: 60})
-  run_argv_must(["scp", "-q", "-r", $work .. "/job.json", $work .. "/audio", $work .. "/tts", $here .. "/shoot.mix", $host .. ":" .. $remote .. "/"], {timeout: 900})
+  $send = [$work .. "/job.json", $work .. "/audio", $work .. "/tts", $here .. "/shoot.mix"]
+  if is_dir($work .. "/plates") then push($send, $work .. "/plates") end
+  run_argv_must(concat(["scp", "-q", "-r"], $send, [$host .. ":" .. $remote .. "/"]), {timeout: 900})
   print("shipped to " .. $host .. ":" .. $remote)
   $t0 = time()
-  $r = run_argv(["ssh", $host, "/opt/mix/bin/mix " .. $remote .. "/shoot.mix " .. $remote], {timeout: 14400})
+  $flags = " --res " .. $res .. (if $g.opts.review then " --review" else "" end)
+  $r = run_argv(["ssh", $host, "/opt/mix/bin/mix " .. $remote .. "/shoot.mix " .. $remote .. $flags], {timeout: 14400})
   print(trim($r.stdout))
   if $r.exit_code != 0 then raise("SHOOT", "rc " .. to_string($r.exit_code) .. ": " .. take(trim($r.stderr), 1500)) end
   run_argv_must(["scp", "-q", $host .. ":" .. $remote .. "/worm.webm", $host .. ":" .. $remote .. "/poster.avif", $work .. "/"], {timeout: 900})

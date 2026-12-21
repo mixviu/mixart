@@ -17,10 +17,10 @@ Story behind it: https://mixviu.ai/the-worm/
 
 ## The pipeline
 
-    source/storyboard.html --parse.mix--> ep1/panels.json
+    source/storyboard.html --parse.mix--> ep1/panels.json (film art: guides out, layers split)
     panels.json + cast.conf.mix --voices.mix--> tts/*.wav (Google TTS, cached)
     score.conf.mix --sound.mix--> audio/<cue>.wav, audio/bed-*.wav
-    build.mix: speech sets panel timing -> job.json (panels + av audio sources)
+    build.mix: speech sets panel timing, rigs.conf.mix adds motion -> job.json
     shoot.mix: job.json -> worm.ecproj (EffectCraft) -> frames/<panel>/f_NNNNN.png
                -> timeline.json -> av render -> worm.webm (+ poster.avif)
 
@@ -38,6 +38,14 @@ ships the job over ssh and fetches the film back.
 - `shoot.mix WORK --stage picture` builds the EffectCraft project only. Then
   `effectcraft-cli --project WORK/worm.ecproj render-frame --comp 1.5 --time 2
   --max-side 1280 --out x.png` previews one panel at one moment, in milliseconds.
+- `--panels 1.7,1.8,1.9` cuts a preview of just those panels, and `--res half`
+  renders it at 1920x1080: a 45 s preview takes about a minute on the desk.
+  `--review` puts back the slate (panel id, shot) and the scene titles; the
+  film itself is clean.
+- `--plates DIR` swaps in painted art: DIR/<panel>.png replaces that panel's
+  SVG (cover-fitted to 16:9). Camera moves and captions stay; SVG text and
+  rigs don't apply to a plate. Keep phone screens as SVG: crisp UI reads
+  better than painted text.
 - Voices are cached in WORK/tts-cache by sha256(voice|rate|text). Copy the
   cache along with WORK and nothing is sent to Google again. Only changed
   lines are re-voiced.
@@ -55,6 +63,14 @@ ships the job over ssh and fetches the film back.
 - A camera move: `cam()` in shoot.mix turns the storyboard's camera note into
   a zoom and a window position on the 3840x2160 art. Unknown notes hold still.
 - Panel timing: score.conf.mix `voice: {lead_s, gap_s, tail_s}`.
+- A mark for the board only (an arrow, a "blink" label, a line the captions
+  already show): add `data-guide="1"` to that SVG element. The storyboard page
+  still shows it; the film leaves it out.
+- Motion inside a panel: tag the moving SVG elements `data-layer="name"` (in
+  draw order), then key them in ep1/rigs.conf.mix: an anchor (the pivot, in SVG
+  units) and `[t, dx, dy, sx, sy, opacity]` keys. 1.8 (Grubby leans toward
+  Nell's thumb) and 10.3 (Teo's thumb picks the waveform) are the examples.
+  A rig only works on a panel the speech doesn't stretch.
 
 ## Pitfalls (each cost a run)
 
@@ -63,6 +79,12 @@ ships the job over ssh and fetches the film back.
   parented to the art, in SVG units. Fonts map to the desk's Adwaita Sans/Mono.
 - The pasted art layer's anchor is the viewBox centre (240,135), so scale 800 %
   fills 4K. Camera keyframes go on that layer's scale and position.
+- A pasted fragment's anchor is the viewBox centre too, wherever its content
+  sits. So a rigged layer parented to the art (compensate off) lines up at
+  position (240,135), scale 100 %; shoot.mix moves the anchor to the rig's
+  pivot and the position with it.
+- A part cut off by the frame edge (the thumbs) shows its cut edge if it moves
+  up past where it was drawn. Key it down from rest.
 - av refuses to overwrite its output, wants every audio path inside the
   timeline's folder, and has no zoom or pan of its own. Motion is made in
   EffectCraft.
@@ -88,9 +110,10 @@ ships the job over ssh and fetches the film back.
 ## Ideas to take it further
 
 See https://mixviu.ai/the-worm/#next. In short: mouth and blink animation
-from the voice's loudness, characters as separate layers so they move within
-a panel, transitions between scenes, a composed score, per-line voice
-direction (SSML pauses and emphasis), and Ep. 2.
+from the voice's loudness, more panels rigged like 1.8 and 10.3, painted
+plates for the people shots (a scene 3 pilot exists), transitions between
+scenes, a composed score, per-line voice direction (SSML pauses and
+emphasis), and Ep. 2.
 
 ## Licence
 

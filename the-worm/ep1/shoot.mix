@@ -1,20 +1,27 @@
 #!/opt/mix/bin/mix
--- version: 0.1.0
--- The Worm prototype, desk side (EffectCraft + av; no ffmpeg, no Chrome).
---   mix shoot.mix WORK_DIR [--stage all|picture|render|av]
+-- version: 0.2.0
+-- The Worm, desk side (EffectCraft + av; no ffmpeg, no Chrome).
+--   mix shoot.mix WORK_DIR [--stage all|picture|render|av] [--res full|half] [--review]
+-- The film is clean: no slate, no scene slugs (--review puts them back for notes).
+-- --res half renders 1920x1080 frames (a quick preview) instead of 3840x2160.
 -- WORK_DIR holds job.json (from build.mix), audio/ and tts/. Writes:
 --   worm.ecproj    one comp per panel: the storyboard SVG as shapes at 800 %
 --                  (480x270 -> 3840x2160), its <text> as text layers parented to
---                  the art, slate, scene slug, a caption per voiced line (shown
---                  from the moment the line starts), and the camera move as
---                  keyframes on the art (the old ffmpeg zoompan notes, same maths)
+--                  the art, a caption per voiced line (shown from the moment the
+--                  line starts), the camera move as keyframes on the art (the old
+--                  ffmpeg zoompan notes, same maths), and each rigged layer
+--                  (rigs.conf.mix, via job.json) as its own SVG layer parented to
+--                  the art, keyed in SVG units; or, for a panel with a painted
+--                  plate (plates/<panel>.png), that image as the art instead
 --   frames/<panel>/  PNG frames (effectcraft-cli render --format png)
 --   timeline.json  av: one frames segment per panel, every voice/cue/bed source
---                  with gain and fades, mastered to -14 LUFS / -1 dBTP
+--                  with gain and fades, mastered to -15 LUFS / -1.5 dBTP
 --   worm.webm      AV1 + Opus;  poster.avif (av frame)
-$g = getopt(args(), {stage: {arg: true}})
+$g = getopt(args(), {stage: {arg: true}, res: {arg: true}, review: {}})
 $work = realpath($g.rest[0])
 $stage = $g.opts.stage ?? "all"
+$resolution = $g.opts.res ?? "full"
+$review = $g.opts.review == true
 $job = json_parse(read_file($work .. "/job.json"))
 $ec = env("EFFECTCRAFT_CLI", env("HOME") .. "/.local/opt/effectcraft/current/bin/effectcraft-cli")
 $av = which("av") ?? "/opt/mix/bin/av"
@@ -101,8 +108,71 @@ fn cam($note, $p, $t)
 end
 
 -- Art layer transform for a camera sample: anchor (240,135) = source centre (1920,1080).
-fn art_tf($s)
-  return {scale: [$ART * $s.z, $ART * $s.z, 100], position: [(1920 - $s.x) * $s.z, (1080 - $s.y) * $s.z, 0]}
+-- base: the art's scale at z = 1 (800 for the SVG, cover-fit for a plate).
+fn art_tf($s, $base)
+  return {scale: [$base * $s.z, $base * $s.z, 100], position: [(1920 - $s.x) * $s.z, (1080 - $s.y) * $s.z, 0]}
+end
+
+-- A rig key list [[t, dx, dy, sx, sy, opacity], ...] -> the value at time t,
+-- eased between neighbouring keys.
+fn rig_key($k)
+  return {t: $k[0], dx: $k[1] ?? 0, dy: $k[2] ?? 0, sx: $k[3] ?? 100, sy: $k[4] ?? 100, op: $k[5] ?? 100}
+end
+fn rig_at($keys, $t)
+  $a = rig_key($keys[0])
+  if $t <= $a.t then return $a end
+  for $i in range(1, len($keys) - 1)
+    $b = rig_key($keys[$i])
+    if $t <= $b.t then
+      $q = smooth(($t - $a.t) / max(0.0001, $b.t - $a.t))
+      return {t: $t, dx: $a.dx + ($b.dx - $a.dx) * $q, dy: $a.dy + ($b.dy - $a.dy) * $q,
+        sx: $a.sx + ($b.sx - $a.sx) * $q, sy: $a.sy + ($b.sy - $a.sy) * $q, op: $a.op + ($b.op - $a.op) * $q}
+    end
+    $a = $b
+  end
+  return $a
+end
+
+-- One pasted SVG layer per rigged part, parented to the art (so the camera carries
+-- it) and keyed in the art's own SVG units. A pasted layer's anchor is the viewBox
+-- centre (240,135) wherever its content sits; moving the anchor to the rig's pivot
+-- and the position with it keeps the part in place, then the keys move it.
+fn layer_steps($p)
+  $s = []
+  $names = []
+  for $l in $p.layers ?? []
+    $n = "layer-" .. $l.name
+    push($s, {command: "edit.pasteSvg", params: {svg: $l.svg, name: $n, comp: $p.id}})
+    push($names, $n)
+  end
+  if len($names) == 0 then return $s end
+  push($s, {command: "layer.setParent", params: {layers: $names, parent: "Art", compensate: false}})
+  for $l in $p.layers
+    $n = "layer-" .. $l.name
+    $r = ($p.rig ?? {})[$l.name]
+    $ax = if $r != nil then $r.anchor[0] else 240 end
+    $ay = if $r != nil then $r.anchor[1] else 135 end
+    push($s, {command: "prop.set", params: {layer: $n, path: "transform/anchor", value: [$ax, $ay, 0]}})
+    if $r == nil then
+      push($s, {command: "prop.set", params: {layer: $n, path: "transform/position", value: [$ax, $ay, 0]}})
+      continue
+    end
+    $fades = false
+    for $k in $r.keys
+      if ($k[5] ?? 100) != 100 then $fades = true end
+    end
+    $steps_n = max(2, ceil($p.dur * 15) + 1)
+    for $i in range(0, $steps_n - 1)
+      $t = min($p.dur * $i / ($steps_n - 1), $p.dur - 1 / $FPS)
+      $v = rig_at($r.keys, $t)
+      push($s, {command: "prop.addKey", params: {layer: $n, path: "transform/position", time: $t, value: [$ax + $v.dx, $ay + $v.dy, 0]}})
+      push($s, {command: "prop.addKey", params: {layer: $n, path: "transform/scale", time: $t, value: [$v.sx, $v.sy, 100]}})
+      if $fades then
+        push($s, {command: "prop.addKey", params: {layer: $n, path: "transform/opacity", time: $t, value: $v.op}})
+      end
+    end
+  end
+  return $s
 end
 
 fn est_width($text, $size, $k)
@@ -121,10 +191,20 @@ end
 fn panel_steps($p)
   $s = []
   push($s, {command: "comp.new", params: {name: $p.id, width: $W, height: $H, duration: $p.dur, frameRate: $FPS, background: "#000000"}})
-  push($s, {command: "edit.pasteSvg", params: {svg: $p.svg, name: "Art", comp: $p.id}})
+  $base = $ART
+  if $p.plate != nil then
+    $file = basename($p.plate.path)
+    push($s, {command: "file.import", params: {paths: [$work .. "/" .. $p.plate.path]}})
+    push($s, {command: "layer.addItem", params: {item: $file}})
+    push($s, {command: "layer.rename", params: {layer: $file, name: "Art"}})
+    $base = 100 * max($W / $p.plate.w, $H / $p.plate.h)
+  else
+    push($s, {command: "edit.pasteSvg", params: {svg: $p.svg, name: "Art", comp: $p.id}})
+    $s = concat($s, layer_steps($p))
+  end
   $k = 0
   $names = []
-  for $t in svg_texts($p.svg)
+  for $t in if $p.plate == nil then svg_texts($p.svg) else [] end
     $k = $k + 1
     $n = "svgtext-" .. to_string($k)
     push($s, {command: "layer.newText", params: {text: $t.text, name: $n, position: $t.position, size: $t.size, fill: $t.fill, font: $t.font, style: $t.style, justify: $t.justify, tracking: $t.tracking}})
@@ -134,16 +214,16 @@ fn panel_steps($p)
   -- camera
   $n_keys = max(2, ceil($p.dur * 6) + 1)
   $moving = false
-  $first = art_tf(cam($p.camera, 0, 0))
+  $first = art_tf(cam($p.camera, 0, 0), $base)
   for $i in range(0, $n_keys - 1)
     $t = $p.dur * $i / ($n_keys - 1)
-    $tf = art_tf(cam($p.camera, $i / ($n_keys - 1), $t))
+    $tf = art_tf(cam($p.camera, $i / ($n_keys - 1), $t), $base)
     if not deep_eq($tf, $first) then $moving = true end
   end
   if $moving then
     for $i in range(0, $n_keys - 1)
       $t = min($p.dur * $i / ($n_keys - 1), $p.dur - 1 / $FPS)
-      $tf = art_tf(cam($p.camera, $i / ($n_keys - 1), $t))
+      $tf = art_tf(cam($p.camera, $i / ($n_keys - 1), $t), $base)
       push($s, {command: "prop.addKey", params: {layer: "Art", path: "transform/scale", time: $t, value: $tf.scale}})
       push($s, {command: "prop.addKey", params: {layer: "Art", path: "transform/position", time: $t, value: $tf.position}})
     end
@@ -151,13 +231,15 @@ fn panel_steps($p)
     push($s, {command: "prop.set", params: {layer: "Art", path: "transform/scale", value: $first.scale}})
     push($s, {command: "prop.set", params: {layer: "Art", path: "transform/position", value: $first.position}})
   end
-  -- slate (top right) and scene slug (first panel of a scene, top left)
-  $slate = $p.id .. "  ·  " .. $p.shot
-  $sw = round(est_width($slate, 42, 0.56) + 48)
-  $s = concat($s, badge("slate", $slate, $SANS, "SemiBold", 42, "#EBEBEB", "#0E0E0E", 55, $W - 80 - $sw, 68, $sw))
-  if $p.first then
-    $gw = round(est_width($p.title, 60, 0.62) + 64)
-    $s = concat($s, badge("slug", $p.title, $SANS, "Bold", 60, "#FFFFFF", "#0E0E0E", 72, 80, 68, $gw))
+  -- review only: slate (top right) and scene slug (first panel of a scene, top left)
+  if $review then
+    $slate = $p.id .. "  ·  " .. $p.shot
+    $sw = round(est_width($slate, 42, 0.56) + 48)
+    $s = concat($s, badge("slate", $slate, $SANS, "SemiBold", 42, "#EBEBEB", "#0E0E0E", 55, $W - 80 - $sw, 68, $sw))
+    if $p.first then
+      $gw = round(est_width($p.title, 60, 0.62) + 64)
+      $s = concat($s, badge("slug", $p.title, $SANS, "Bold", 60, "#FFFFFF", "#0E0E0E", 72, 80, 68, $gw))
+    end
   end
   -- captions: one box per voiced line, visible from its start until the next line
   $i = 0
@@ -219,7 +301,7 @@ if $stage == "all" or $stage == "render" then
     if is_dir($dir) then run_argv_must(["rm", "-rf", $dir]) end
     mkdir($dir)
     $t0 = time()
-    must(run_argv([$ec, "--project", $proj, "--gpu", "render", "--comp", $p.id, "--out", $dir .. "/f.png", "--format", "png"], {timeout: 3600}), "render " .. $p.id)
+    must(run_argv([$ec, "--project", $proj, "--gpu", "render", "--comp", $p.id, "--out", $dir .. "/f.png", "--format", "png", "--resolution", $resolution], {timeout: 3600}), "render " .. $p.id)
     $n = len(glob($dir .. "/*.png"))
     print("render " .. $p.id .. ": " .. to_string($n) .. " frames in " .. to_string(round(time() - $t0)) .. " s")
   end
@@ -234,7 +316,7 @@ if $stage == "all" or $stage == "av" then
     version: 1,
     duration_s: $job.duration_s,
     encode: {speed: 10, qp: 100, tile_cols: 4, tile_rows: 4, threads: 8, chunks: 1, keyint_s: 2},
-    video: {width: $W, height: $H, fps: $FPS, segments: $segs, crossfades: [], fade_in_s: 0, fade_out_s: 0.5},
+    video: {width: if $resolution == "half" then $W / 2 else $W end, height: if $resolution == "half" then $H / 2 else $H end, fps: $FPS, segments: $segs, crossfades: [], fade_in_s: 0, fade_out_s: 0.5},
     audio: {sample_rate: 48000, channels: 2, master: {integrated_lufs: -15, true_peak_dbtp: -1.5, accept_ceiling_limited: true}, sources: $job.audio}
   }
   write_file($work .. "/timeline.json", json_encode($t, true))

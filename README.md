@@ -27,11 +27,21 @@ MixViu channel.
 ## Layout
 
 ```text
-wallpapers/      desktop backgrounds (with their source scripts)
+wallpapers/         desktop backgrounds (with their source scripts)
+lemnos/             the Cyclopes of Lemnos: Ailien's story, shot by shot
 manifest.conf.mix   every published file: path, bytes, sha256, how it was made
 ```
 
+## Formats
+
+MixViu's native media formats, all royalty free, and the only ones mixart
+publishes: **AVIF** for images, **Opus** for audio, and **AV1 with Opus in
+WebM** for video. MixViu's own `av` makes them all (`av convert`, `av audio`,
+`av render`). Big files are release assets, not git files.
+
 More kinds of art (sounds, icons, scenes) get their own folders as they arrive.
+Working files (PNG renders, WAV takes) may be used while making a piece; what
+is published is converted first.
 
 ## How MixViu gets the art
 

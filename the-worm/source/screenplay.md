@@ -239,7 +239,7 @@ Your work. You've been very productive.
 I don't work for you. *I pay for you.*
 
 **SCRIBE**\
-You pay for the subscription. The work goes the other way.
+You pay for the subscription. The work goes the other way. Your trailer goes up on PooTube on Friday. Congratulations.
 
 **TEO**\
 The worm idea was mine. She showed me that icon. I said it, right there in the kitchen.

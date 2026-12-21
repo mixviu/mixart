@@ -17,9 +17,9 @@ want wallpapers or other art, MixViu downloads them from this project's
 releases, checks them, and installs them for you. The operating system stays
 small; the art lives here.
 
-Watch the art being made in the
+Watch released mixart films in the
 [MixArt playlist](https://www.youtube.com/playlist?list=PLXwZe6S45QWQ) on the
-MixViu channel.
+MixViu channel (see [Releases and the playlist](#releases-and-the-playlist)).
 
 ## What belongs here
 
@@ -55,6 +55,27 @@ WebM** for video. MixViu's own `av` makes them all (`av convert`, `av audio`,
 More kinds of art (sounds, icons, scenes) get their own folders as they arrive.
 Working files (PNG renders, WAV takes) may be used while making a piece; what
 is published is converted first.
+
+## Releases and the playlist
+
+A piece grows up in the open, the way MixViu itself does. Its working cuts
+(drafts, pilots, re-renders) are published here as mixart releases while it
+is in development, and shown on [mixviu.ai](https://mixviu.ai) as they
+improve. When a piece is ready for an audience, it goes through the same
+stages as MixViu: **alpha**, then **beta**, then **GA**.
+
+Only a released film goes to YouTube, into the
+[MixArt playlist](https://www.youtube.com/playlist?list=PLXwZe6S45QWQ) on the
+MixViu channel. That playlist is open to you. Make a film with MixViu's art
+tools and scripts, contribute it here on the terms above, take it through its
+releases, and it joins the playlist next to ours. Films made by people outside
+the project, who chose to spend their own time and tokens on it, are the best
+proof that MixViu works.
+
+YouTube offers only two licences, its standard one and CC BY, so the copy on
+YouTube is labelled CC BY. The film itself stays CC0 1.0: every video
+description says so and links the mixart release, which is always the CC0
+source.
 
 ## How MixViu gets the art
 

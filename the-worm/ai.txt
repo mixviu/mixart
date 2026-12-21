@@ -13,6 +13,7 @@ beds, encoded as 4K AV1/Opus WebM. This file tells an AI agent how to rebuild
 it, change it, and push it further.
 
 Film: https://github.com/mixviu/mixart/releases/download/the-worm-ep1-2026-12-21/the-worm-ep1.webm
+Painted pilot (720p): https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-pilot-2026-12-21/the-worm-ep1-painted-pilot.webm
 Story behind it: https://mixviu.ai/the-worm/
 
 ## The pipeline
@@ -42,8 +43,13 @@ ships the job over ssh and fetches the film back.
   renders it at 1920x1080: a 45 s preview takes about a minute on the desk.
   `--review` puts back the slate (panel id, shot) and the scene titles; the
   film itself is clean.
-- `--plates DIR` swaps in painted art: DIR/<panel>.png replaces that panel's
-  SVG (cover-fitted to 16:9). Camera moves and captions stay; SVG text and
+- `--plates DIR` swaps in painted art: DIR/<panel>.avif (or .png) replaces
+  that panel's SVG (cover-fitted to 16:9). The pilot is `--plates ep1/plates
+  --res third` (1280x720, the plates' own size). shoot.mix decodes the AVIF
+  with av on the desk. A new plate: brief an image model with the panel's
+  storyboard SVG and notes plus existing plates as references (faces, rooms,
+  medium), crop to 16:9, store as AVIF (`av convert in.png out.avif --quality
+  80 --size 1280x720 --strip`), and add its prompt to ep1/plates/PROMPTS.md. Camera moves and captions stay; SVG text and
   rigs don't apply to a plate. Keep phone screens as SVG: crisp UI reads
   better than painted text.
 - Voices are cached in WORK/tts-cache by sha256(voice|rate|text). Copy the
@@ -115,8 +121,18 @@ plates for the people shots (a scene 3 pilot exists), transitions between
 scenes, a composed score, per-line voice direction (SSML pauses and
 emphasis), and Ep. 2.
 
+## Credits
+
+Story, screenplay and storyboard: Mark Constable and Rodrigo. Pipeline and
+production: Claude (Anthropic, Claude Opus 5.5). Painted plates and review:
+GPT-6.3 Astra (OpenAI). Voices: Google Cloud TTS Chirp 3 HD. Tools:
+EffectCraft, MixViu av, Mix, Adwaita fonts.
+
 ## Licence
 
-CC0 1.0. Voices are Google Cloud TTS output: our data under Google's Cloud
+CC0 1.0. The painted plates are model output (OpenAI's terms assign it to
+us; prompts in ep1/plates/PROMPTS.md), dedicated to CC0 for any rights we
+hold. Generated films, frames and audio are never committed (the-worm/.gitignore).
+Voices are Google Cloud TTS output: our data under Google's Cloud
 terms, with no ownership claimed by Google. Don't use them to train a speech model
 (that clause binds whoever made them through Google's service).

@@ -1,0 +1,18 @@
+# Binary data the scripts recreate stays out of git (Mark, 2026-12-21): films,
+# posters, frames, voices, sound, decoded plates and EffectCraft projects. The
+# films and posters are published as release assets instead.
+# The painted plates (ep1/plates/*.avif) stay: they are source art, and an image
+# model never paints the same picture twice.
+*.webm
+*.mp4
+*.opus
+*.wav
+*.png
+*.ecproj
+poster.avif
+frames/
+tts/
+tts-cache/
+audio/
+plates-png/
+run*/

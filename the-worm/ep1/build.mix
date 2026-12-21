@@ -2,11 +2,12 @@
 -- version: 0.2.0
 -- The Worm prototype, hub side: voices, sound and the job for the desk.
 --   mix build.mix WORK_DIR [--scene CO|all | --panels 1.7,1.8,1.9] [--host DESK]
---                 [--stage local|ship|all] [--res full|half] [--review] [--plates DIR]
+--                 [--stage local|ship|all] [--res full|half|third] [--review] [--plates DIR]
 -- --panels cuts a short preview of just those panels (in board order); --res half
--- renders 1920x1080 instead of 3840x2160; --review adds the slate and scene slugs.
--- --plates DIR: a painted DIR/<panel>.png replaces that panel's SVG art (camera moves
--- and captions stay; rigs and SVG text do not apply to a plate).
+-- renders 1920x1080 and third 1280x720 instead of 3840x2160; --review adds the slate and scene slugs.
+-- --plates DIR: a painted DIR/<panel>.avif (or .png) replaces that panel's SVG art
+-- (camera moves and captions stay; rigs and SVG text do not apply to a plate).
+-- ep1/plates holds the painted pilot's plates.
 -- local: Google TTS for every line (voices.mix, cached), every cue and bed
 --        synthesised in Mix (sound.mix), panel timing from the speech, and
 --        WORK_DIR/job.json (panels + av audio sources)
@@ -23,7 +24,7 @@ $scene = $g.opts.scene ?? "CO"
 $only = if $g.opts.panels != nil then split($g.opts.panels, ",") else nil end
 if $only != nil then $scene = "all" end
 $res = $g.opts.res ?? "full"
-if $res != "full" and $res != "half" then raise("USAGE", "--res full|half") end
+if not contains(["full", "half", "third"], $res) then raise("USAGE", "--res full|half|third") end
 $host = $g.opts.host
 $stage = $g.opts.stage ?? "all"
 if $host == nil and $stage != "local" then raise("USAGE", "--host DESK is needed to ship the job (or use --stage local and run shoot.mix yourself)") end
@@ -47,15 +48,6 @@ end
 fn db($g)
   return 20 * log($g, 10)
 end
--- PNG size from its IHDR chunk
-fn png_size($path)
-  $b = buffer(read_file_bytes($path, 32))
-  if buffer_get($b, 1) != 80 or buffer_get($b, 2) != 78 or buffer_get($b, 3) != 71 then raise("PLATE", $path .. ": not a PNG") end
-  $w = buffer_get($b, 16) * 16777216 + buffer_get($b, 17) * 65536 + buffer_get($b, 18) * 256 + buffer_get($b, 19)
-  $h = buffer_get($b, 20) * 16777216 + buffer_get($b, 21) * 65536 + buffer_get($b, 22) * 256 + buffer_get($b, 23)
-  return [$w, $h]
-end
-
 fn bed_kind($p)
   $o = $score.bed_override[$p.id]
   if $o != nil then return $o end
@@ -94,11 +86,13 @@ if $stage == "local" or $stage == "all" then
     $dur = frames(max($p.dur, $need))
     -- a painted plate replaces the SVG art
     $plate = nil
-    if $g.opts.plates != nil and is_file($g.opts.plates .. "/" .. $p.id .. ".png") then
-      mkdir($work .. "/plates")
-      run_argv_must(["cp", $g.opts.plates .. "/" .. $p.id .. ".png", $work .. "/plates/" .. $p.id .. ".png"])
-      $sz = png_size($work .. "/plates/" .. $p.id .. ".png")
-      $plate = {path: "plates/" .. $p.id .. ".png", w: $sz[0], h: $sz[1]}
+    for $ext in [".avif", ".png"]
+      $src = ($g.opts.plates ?? "") .. "/" .. $p.id .. $ext
+      if $plate == nil and $g.opts.plates != nil and is_file($src) then
+        mkdir($work .. "/plates")
+        run_argv_must(["cp", $src, $work .. "/plates/" .. $p.id .. $ext])
+        $plate = {path: "plates/" .. $p.id .. $ext}
+      end
     end
     -- a rig moves named layers on the board's clock
     $rig = if $plate == nil then $rigs[$p.id] else nil end
@@ -152,7 +146,7 @@ if $stage == "local" or $stage == "all" then
 end
 
 if $stage == "ship" or $stage == "all" then
-  $remote = "/var/tmp/the-worm-" .. (if $only != nil then "preview" else lower($scene) end)
+  $remote = "/var/tmp/the-worm-" .. (if $only != nil then "preview" else lower($scene) end) .. (if $g.opts.plates != nil then "-painted" else "" end) .. (if $res != "full" then "-" .. $res else "" end)
   run_argv_must(["ssh", $host, "mkdir -p " .. $remote], {timeout: 60})
   $send = [$work .. "/job.json", $work .. "/audio", $work .. "/tts", $here .. "/shoot.mix"]
   if is_dir($work .. "/plates") then push($send, $work .. "/plates") end

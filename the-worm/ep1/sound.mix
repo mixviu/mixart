@@ -1,0 +1,203 @@
+#!/opt/mix/bin/mix
+-- version: 0.1.0
+-- The Worm sound library, synthesised in Mix (no ffmpeg): every cue and bed is a
+-- formula of time, written as a 48 kHz 16-bit mono WAV. Deterministic: noise
+-- comes from a Park-Miller generator seeded per cue, so a rebuild is identical.
+--   mix sound.mix cues OUT_DIR               every cue -> OUT_DIR/<name>.wav
+--   mix sound.mix bed KIND SECONDS OUT.wav   one bed run (drone|warm|cold|neutral|none), 0.4 s fades
+-- Ported from the ffmpeg aevalsrc recipes of the first animatic build (2026-12-16); filters
+-- are RBJ biquads (2-pole Butterworth low/high pass; band pass by octave width).
+$SR = 48000
+$PI = 3.141592653589793
+$TWO_PI = 6.283185307179586
+
+fn nxt($x)
+  return ($x * 16807) % 2147483647
+end
+-- 0..1, like ffmpeg's random(0)
+fn uni($x)
+  return $x / 2147483647
+end
+fn gte($a, $b)
+  return if $a >= $b then 1 else 0 end
+end
+fn lt($a, $b)
+  return if $a < $b then 1 else 0 end
+end
+fn gt($a, $b)
+  return if $a > $b then 1 else 0 end
+end
+fn fmod($a, $b)
+  return $a - floor($a / $b) * $b
+end
+
+-- Each cue: d (seconds), e(t, r) with r a fresh uniform 0..1 per sample, f optional filter.
+$CUES = {
+  boop: {d: 0.2, e: fn($t, $r) = 0.45 * sin($TWO_PI * $t * (760 - 1100 * $t)) * exp(-$t * 22)},
+  bloop: {d: 0.22, e: fn($t, $r) = 0.5 * sin($TWO_PI * $t * (280 + 2600 * $t)) * exp(-$t * 16)},
+  squeak: {d: 0.2, e: fn($t, $r) = 0.32 * sin($TWO_PI * $t * (1300 + 3200 * $t)) * exp(-$t * 11)},
+  bass: {d: 2.0, e: fn($t, $r) = 0.9 * sin($TWO_PI * 48 * $t) * exp(-$t * 2.6) + 0.35 * sin($TWO_PI * 96 * $t) * exp(-$t * 7)},
+  chime: {d: 1.6, e: fn($t, $r) = 0.28 * (sin($TWO_PI * 1046.5 * $t) + 0.6 * sin($TWO_PI * 1568 * $t) + 0.25 * sin($TWO_PI * 2093 * $t)) * exp(-$t * 2.8)},
+  ching: {d: 0.8, e: fn($t, $r) = 0.24 * (sin($TWO_PI * 2093 * $t) + sin($TWO_PI * 2637 * $t) + 0.7 * sin($TWO_PI * 3136 * $t)) * exp(-$t * 6)},
+  tick: {d: 0.04, e: fn($t, $r) = 0.5 * ($r * 2 - 1) * exp(-$t * 350), f: {type: "hp", f: 1500}},
+  thud: {d: 0.3, e: fn($t, $r) = 0.95 * ($r * 2 - 1) * exp(-$t * 30), f: {type: "lp", f: 380}},
+  clack: {d: 0.12, e: fn($t, $r) = 0.8 * ($r * 2 - 1) * exp(-$t * 70), f: {type: "bp", f: 1800, w: 2}},
+  wrong: {d: 3.2, e: fn($t, $r) = 0.33 * (sin($TWO_PI * 65.4 * $t) + sin($TWO_PI * 69.3 * $t) + 0.5 * sin($TWO_PI * 97.9 * $t)) * min(1, $t * 3) * exp(-$t * 0.7)},
+  rewind: {d: 1.4, e: fn($t, $r) = 0.3 * sin($TWO_PI * $t * (2600 - 1900 * $t)) * (0.6 + 0.4 * sin($TWO_PI * 31 * $t)) * exp(-$t * 0.8)},
+  doorbell: {d: 2.2, e: fn($t, $r) = 0.3 * sin($TWO_PI * 659.3 * $t) * exp(-$t * 2.2) * lt($t, 0.55) + 0.3 * sin($TWO_PI * 523.3 * ($t - 0.55)) * exp(-($t - 0.55) * 1.8) * gte($t, 0.55)},
+  startup: {d: 2.6, e: fn($t, $r) = 0.17 * (sin($TWO_PI * 261.6 * $t) + sin($TWO_PI * 329.6 * $t) + sin($TWO_PI * 392 * $t) + sin($TWO_PI * 523.3 * $t)) * min(1, $t * 2.5) * exp(-$t * 1.1)},
+  sting: {d: 2.4, e: fn($t, $r) = 0.3 * (sin($TWO_PI * 110 * $t) + sin($TWO_PI * 116.5 * $t) + sin($TWO_PI * 164.8 * $t)) * min(1, $t * 30) * exp(-$t * 1.4)},
+  glitch: {d: 1.4, e: fn($t, $r) = 0.28 * (sin($TWO_PI * 1046.5 * $t) + 0.6 * sin($TWO_PI * 1568 * $t)) * exp(-$t * 2.5) * gt(sin($TWO_PI * 13 * $t), -0.2)},
+  jingle: {d: 1.2, e: fn($t, $r) = 0.22 * (sin($TWO_PI * 1318.5 * $t) * exp(-$t * 6) + sin($TWO_PI * 1568 * ($t - 0.12)) * gte($t, 0.12) * exp(-($t - 0.12) * 6) + sin($TWO_PI * 2093 * ($t - 0.24)) * gte($t, 0.24) * exp(-($t - 0.24) * 4))},
+  skid: {d: 0.9, e: fn($t, $r) = 0.6 * ($r * 2 - 1) * min(1, $t * 20) * exp(-$t * 3), f: {type: "bp", f: 2400, w: 1.5}},
+  whisper: {d: 0.6, e: fn($t, $r) = 0.35 * ($r * 2 - 1) * sin($PI * $t / 0.6), f: {type: "bp", f: 3500, w: 1.5}},
+  scrape: {d: 0.8, e: fn($t, $r) = 0.5 * ($r * 2 - 1) * (0.5 + 0.5 * sin($TWO_PI * 23 * $t)) * sin($PI * $t / 0.8), f: {type: "bp", f: 900, w: 1.5}},
+  smash: {d: 1.4, e: fn($t, $r) = 0.9 * ($r * 2 - 1) * exp(-$t * 5) + 0.6 * sin($TWO_PI * 55 * $t) * exp(-$t * 4)},
+  birds: {d: 0.6, e: fn($t, $r) = 0.13 * sin($TWO_PI * $t * (3200 + 5000 * fmod($t, 0.11))) * lt(fmod($t, 0.11), 0.06) * lt($t, 0.5)},
+  gurgle: {d: 2.0, e: fn($t, $r) = 0.4 * ($r * 2 - 1) * (0.5 + 0.5 * sin($TWO_PI * 7 * $t)) * sin($PI * $t / 2), f: {type: "lp", f: 600}},
+  hum: {d: 12.0, e: fn($t, $r) = 0.05 * (sin($TWO_PI * 60 * $t) + 0.5 * sin($TWO_PI * 120 * $t) + 0.2 * sin($TWO_PI * 180 * $t))},
+  rumble: {d: 12.0, e: fn($t, $r) = 0.25 * ($r * 2 - 1), f: {type: "lp", f: 160}},
+  traffic: {d: 12.0, e: fn($t, $r) = 0.18 * ($r * 2 - 1) * (0.7 + 0.3 * sin($TWO_PI * 0.2 * $t)), f: {type: "lp", f: 300}}
+}
+
+-- Beds: Fedbook = warm pad, Scribe = cold beating pad, else a soft neutral fifth.
+$BEDS = {
+  warm: fn($t) = 0.055 * (sin($TWO_PI * 174.6 * $t) + sin($TWO_PI * 220 * $t) + 0.8 * sin($TWO_PI * 261.6 * $t)) * (0.8 + 0.2 * sin($TWO_PI * 0.25 * $t)),
+  cold: fn($t) = 0.05 * (sin($TWO_PI * 146.8 * $t) + sin($TWO_PI * 147.9 * $t) + 0.7 * sin($TWO_PI * 220 * $t) + 0.4 * sin($TWO_PI * 233.1 * $t)),
+  neutral: fn($t) = 0.03 * (sin($TWO_PI * 130.8 * $t) + sin($TWO_PI * 196 * $t)) * (0.85 + 0.15 * sin($TWO_PI * 0.18 * $t)),
+  drone: fn($t) = 0.07 * (sin($TWO_PI * 55 * $t) + 0.6 * sin($TWO_PI * 82.4 * $t) + 0.3 * sin($TWO_PI * 110 * $t))
+}
+
+-- Mix has no sinh builtin (2026-12-21).
+fn sinh($x)
+  return (exp($x) - exp(-$x)) / 2
+end
+
+-- RBJ biquad coefficients {b0,b1,b2,a1,a2}, normalised by a0.
+fn biquad($spec)
+  $w0 = $TWO_PI * $spec.f / $SR
+  $c = cos($w0)
+  $s = sin($w0)
+  $alpha = if $spec.type == "bp" then $s * sinh(0.6931471805599453 / 2 * $spec.w * $w0 / $s) else $s / (2 * 0.7071067811865476) end
+  $a0 = 1 + $alpha
+  if $spec.type == "lp" then
+    return {b0: (1 - $c) / 2 / $a0, b1: (1 - $c) / $a0, b2: (1 - $c) / 2 / $a0, a1: -2 * $c / $a0, a2: (1 - $alpha) / $a0}
+  elif $spec.type == "hp" then
+    return {b0: (1 + $c) / 2 / $a0, b1: -(1 + $c) / $a0, b2: (1 + $c) / 2 / $a0, a1: -2 * $c / $a0, a2: (1 - $alpha) / $a0}
+  end
+  -- band pass, constant 0 dB peak gain
+  return {b0: $alpha / $a0, b1: 0, b2: -$alpha / $a0, a1: -2 * $c / $a0, a2: (1 - $alpha) / $a0}
+end
+
+fn filtered($s, $spec)
+  $k = biquad($spec)
+  $out = []
+  $x1 = 0
+  $x2 = 0
+  $y1 = 0
+  $y2 = 0
+  for $x in $s
+    $y = $k.b0 * $x + $k.b1 * $x1 + $k.b2 * $x2 - $k.a1 * $y1 - $k.a2 * $y2
+    push($out, $y)
+    $x2 = $x1
+    $x1 = $x
+    $y2 = $y1
+    $y1 = $y
+  end
+  return $out
+end
+
+fn le32($b, $n)
+  buffer_push($b, $n % 256, floor($n / 256) % 256, floor($n / 65536) % 256, floor($n / 16777216) % 256)
+end
+fn le16($b, $n)
+  buffer_push($b, $n % 256, floor($n / 256) % 256)
+end
+
+-- Samples (floats, nominal -1..1) -> 16-bit mono WAV; clipped, never normalised
+-- (av masters the mix; relative levels are the recipe's).
+fn write_wav($path, $s)
+  $n = len($s)
+  $b = buffer()
+  buffer_push($b, "RIFF")
+  le32($b, 36 + $n * 2)
+  buffer_push($b, "WAVEfmt ")
+  le32($b, 16)
+  le16($b, 1)
+  le16($b, 1)
+  le32($b, $SR)
+  le32($b, $SR * 2)
+  le16($b, 2)
+  le16($b, 16)
+  buffer_push($b, "data")
+  le32($b, $n * 2)
+  for $v in $s
+    $x = round(max(-1, min(1, $v)) * 32767)
+    if $x < 0 then $x = $x + 65536 end
+    buffer_push($b, $x % 256, floor($x / 256))
+  end
+  write_file($path, freeze($b))
+end
+
+fn cue_samples($name, $seed)
+  $c = $CUES[$name]
+  $n = round($c.d * $SR)
+  $s = []
+  $fx = $c.e
+  for $i in range(0, $n - 1)
+    $seed = nxt($seed)
+    push($s, $fx($i / $SR, uni($seed)))
+  end
+  if $c.f != nil then $s = filtered($s, $c.f) end
+  -- 3 ms attack: a cue that starts at full level in one sample makes the Opus
+  -- encode overshoot the true-peak ceiling (av refused the master, 2026-12-21)
+  $ramp = round(0.003 * $SR)
+  for $i in range(0, min($ramp, $n) - 1)
+    $s[$i] = $s[$i] * $i / $ramp
+  end
+  -- never clip: a cue whose formula passes full scale (bass, smash) is scaled to
+  -- a 0.89 peak; clipped square edges made the Opus encode overshoot the ceiling
+  $peak = 0
+  for $v in $s
+    if abs($v) > $peak then $peak = abs($v) end
+  end
+  if $peak > 0.89 then
+    $k = 0.89 / $peak
+    for $i in range(0, len($s) - 1)
+      $s[$i] = $s[$i] * $k
+    end
+  end
+  return $s
+end
+
+fn bed_samples($kind, $secs)
+  $n = round($secs * $SR)
+  $fade = min(round(0.4 * $SR), floor($n / 2))
+  $s = []
+  $f = $BEDS[$kind]
+  for $i in range(0, $n - 1)
+    $v = if $f == nil then 0 else $f($i / $SR) end
+    $g = 1
+    if $i < $fade then $g = $i / $fade end
+    if $i >= $n - $fade then $g = ($n - 1 - $i) / $fade end
+    push($s, $v * $g)
+  end
+  return $s
+end
+
+$a = args()
+if len($a) >= 2 and $a[0] == "cues" then
+  mkdir($a[1])
+  $seed = 12345
+  for $name in sort(keys($CUES))
+    $seed = nxt($seed + 7919)
+    write_wav($a[1] .. "/" .. $name .. ".wav", cue_samples($name, $seed))
+  end
+  print("cues: " .. to_string(len(keys($CUES))) .. " -> " .. $a[1])
+elif len($a) == 4 and $a[0] == "bed" then
+  if $a[1] != "none" and $BEDS[$a[1]] == nil then raise("USAGE", "bed kind: drone|warm|cold|neutral|none") end
+  write_wav($a[3], bed_samples($a[1], to_number($a[2])))
+  print("bed " .. $a[1] .. " " .. $a[2] .. " s -> " .. $a[3])
+else
+  raise("USAGE", "mix sound.mix cues OUT_DIR | bed KIND SECONDS OUT.wav")
+end

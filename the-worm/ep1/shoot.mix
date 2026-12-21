@@ -1,0 +1,250 @@
+#!/opt/mix/bin/mix
+-- version: 0.1.0
+-- The Worm prototype, desk side (EffectCraft + av; no ffmpeg, no Chrome).
+--   mix shoot.mix WORK_DIR [--stage all|picture|render|av]
+-- WORK_DIR holds job.json (from build.mix), audio/ and tts/. Writes:
+--   worm.ecproj    one comp per panel: the storyboard SVG as shapes at 800 %
+--                  (480x270 -> 3840x2160), its <text> as text layers parented to
+--                  the art, slate, scene slug, a caption per voiced line (shown
+--                  from the moment the line starts), and the camera move as
+--                  keyframes on the art (the old ffmpeg zoompan notes, same maths)
+--   frames/<panel>/  PNG frames (effectcraft-cli render --format png)
+--   timeline.json  av: one frames segment per panel, every voice/cue/bed source
+--                  with gain and fades, mastered to -14 LUFS / -1 dBTP
+--   worm.webm      AV1 + Opus;  poster.avif (av frame)
+$g = getopt(args(), {stage: {arg: true}})
+$work = realpath($g.rest[0])
+$stage = $g.opts.stage ?? "all"
+$job = json_parse(read_file($work .. "/job.json"))
+$ec = env("EFFECTCRAFT_CLI", env("HOME") .. "/.local/opt/effectcraft/current/bin/effectcraft-cli")
+$av = which("av") ?? "/opt/mix/bin/av"
+$W = 3840
+$H = 2160
+$FPS = $job.fps
+$ART = 800
+$SANS = "Adwaita Sans"
+$MONO = "Adwaita Mono"
+$FONT_MAP = {"Inter": $SANS, "Space Grotesk": $SANS, "Courier Prime": $MONO}
+
+fn unescape($s)
+  $t = re_replace($s, "<[^>]+>", "")
+  for $p in [["&amp;", "&"], ["&lt;", "<"], ["&gt;", ">"], ["&quot;", "\""], ["&#39;", "'"], ["&rsquo;", "’"], ["&lsquo;", "‘"], ["&ldquo;", "“"], ["&rdquo;", "”"], ["&hellip;", "…"], ["&mdash;", "—"], ["&nbsp;", " "]]
+    $t = replace($t, $p[0], $p[1])
+  end
+  return $t
+end
+
+fn attr($a, $name, $dflt)
+  $m = re_find($a, "\\b" .. $name .. "=\"([^\"]*)\"")
+  return if len($m) > 0 then $m[0].groups[0] else $dflt end
+end
+
+-- SVG <text> -> layer.newText params in the art's own (SVG) units.
+fn svg_texts($svg)
+  $out = []
+  for $m in re_find($svg, "<text([^>]*)>([\\s\\S]*?)</text>")
+    $a = $m.groups[0]
+    $fam = trim(split(attr($a, "font-family", "Inter"), ",")[0])
+    $wt = to_number(attr($a, "font-weight", "400"))
+    $anchor = attr($a, "text-anchor", "start")
+    push($out, {text: unescape($m.groups[1]), position: [to_number(attr($a, "x", "0")), to_number(attr($a, "y", "0"))],
+      size: to_number(attr($a, "font-size", "10")), fill: attr($a, "fill", "#000000"),
+      font: $FONT_MAP[$fam] ?? $SANS, style: if $wt >= 600 then "Bold" elif $wt >= 500 then "Medium" else "Regular" end,
+      justify: if $anchor == "middle" then "center" elif $anchor == "end" then "right" else "left" end,
+      tracking: round(to_number(attr($a, "letter-spacing", "0")) / to_number(attr($a, "font-size", "10")) * 1000)})
+  end
+  return $out
+end
+
+-- Camera note -> {z, x, y} at p in 0..1 (and t seconds), in source pixels of the
+-- 3840x2160 art: the zoompan window is (W/z x H/z) at top-left (x, y).
+fn smooth($q)
+  return $q * $q * (3 - 2 * $q)
+end
+fn push_z($a, $b, $p)
+  return $a * pow($b / $a, $p)
+end
+fn cam($note, $p, $t)
+  $c = lower($note ?? "")
+  $z = 1
+  $mode = "centre"
+  if starts_with($c, "very slow push") then $z = push_z(1.0, 1.08, $p)
+  elif $c == "slow push in, hold" then $z = push_z(1.0, 1.14, min(1, $p / 0.6))
+  elif starts_with($c, "slow push") then $z = push_z(1.0, 1.14, $p)
+  elif starts_with($c, "slight push") then $z = push_z(1.0, 1.06, $p)
+  elif starts_with($c, "quick push") then $z = push_z(1.0, 1.12, smooth(min(1, $t / 0.5)))
+  elif starts_with($c, "rack focus") then $z = push_z(1.0, 1.05, $p)
+  elif starts_with($c, "slow crawl up") or starts_with($c, "slow scroll") then
+    $z = 1.22
+    return {z: $z, x: ($W - $W / $z) / 2, y: ($H - $H / $z) * $p}
+  elif starts_with($c, "slow track") then
+    $z = 1.15
+    return {z: $z, x: ($W - $W / $z) * $p, y: $H - $H / $z}
+  elif starts_with($c, "pan with") or starts_with($c, "slow pan") then
+    $z = 1.2
+    return {z: $z, x: ($W - $W / $z) * $p, y: ($H - $H / $z) / 2}
+  elif starts_with($c, "whip pan") then
+    $z = 1.2
+    return {z: $z, x: ($W - $W / $z) * smooth(min(1, $t / 0.35)), y: ($H - $H / $z) / 2}
+  elif starts_with($c, "slow crane") then
+    $z = push_z(1.25, 1.0, $p)
+    return {z: $z, x: ($W - $W / $z) / 2, y: ($H - $H / $z) * (1 - $p)}
+  elif starts_with($c, "handheld") then
+    $amp = if contains($c, "gentle") then 0.004 else 0.007 end
+    $rate = if contains($c, "gentle") then 0.6 else 1.0 end
+    $z = 1.07
+    return {z: $z,
+      x: ($W - $W / $z) / 2 + $W * $amp * (sin($t * 1.7 * $rate) + 0.5 * sin($t * 3.1 * $rate + 1.3)),
+      y: ($H - $H / $z) / 2 + $H * $amp * (sin($t * 1.3 * $rate + 0.7) + 0.5 * sin($t * 2.6 * $rate))}
+  end
+  return {z: $z, x: ($W - $W / $z) / 2, y: ($H - $H / $z) / 2}
+end
+
+-- Art layer transform for a camera sample: anchor (240,135) = source centre (1920,1080).
+fn art_tf($s)
+  return {scale: [$ART * $s.z, $ART * $s.z, 100], position: [(1920 - $s.x) * $s.z, (1080 - $s.y) * $s.z, 0]}
+end
+
+fn est_width($text, $size, $k)
+  return len($text) * $size * $k
+end
+
+-- A rounded box with centred text: [shape, text] steps.
+fn badge($name, $text, $font, $style, $size, $fill, $box, $opacity, $x, $y, $w)
+  $h = round($size * 1.9)
+  return [
+    {command: "layer.newShape", params: {kind: "rounded", name: $name .. "-box", size: [$w, $h], fill: $box, fillOpacity: $opacity, position: [$x + $w / 2, $y + $h / 2]}},
+    {command: "layer.newText", params: {text: $text, name: $name, position: [$x + $w / 2, $y + $h / 2 + $size * 0.36], size: $size, fill: $fill, font: $font, style: $style, justify: "center"}}
+  ]
+end
+
+fn panel_steps($p)
+  $s = []
+  push($s, {command: "comp.new", params: {name: $p.id, width: $W, height: $H, duration: $p.dur, frameRate: $FPS, background: "#000000"}})
+  push($s, {command: "edit.pasteSvg", params: {svg: $p.svg, name: "Art", comp: $p.id}})
+  $k = 0
+  $names = []
+  for $t in svg_texts($p.svg)
+    $k = $k + 1
+    $n = "svgtext-" .. to_string($k)
+    push($s, {command: "layer.newText", params: {text: $t.text, name: $n, position: $t.position, size: $t.size, fill: $t.fill, font: $t.font, style: $t.style, justify: $t.justify, tracking: $t.tracking}})
+    push($names, $n)
+  end
+  if len($names) > 0 then push($s, {command: "layer.setParent", params: {layers: $names, parent: "Art", compensate: false}}) end
+  -- camera
+  $n_keys = max(2, ceil($p.dur * 6) + 1)
+  $moving = false
+  $first = art_tf(cam($p.camera, 0, 0))
+  for $i in range(0, $n_keys - 1)
+    $t = $p.dur * $i / ($n_keys - 1)
+    $tf = art_tf(cam($p.camera, $i / ($n_keys - 1), $t))
+    if not deep_eq($tf, $first) then $moving = true end
+  end
+  if $moving then
+    for $i in range(0, $n_keys - 1)
+      $t = min($p.dur * $i / ($n_keys - 1), $p.dur - 1 / $FPS)
+      $tf = art_tf(cam($p.camera, $i / ($n_keys - 1), $t))
+      push($s, {command: "prop.addKey", params: {layer: "Art", path: "transform/scale", time: $t, value: $tf.scale}})
+      push($s, {command: "prop.addKey", params: {layer: "Art", path: "transform/position", time: $t, value: $tf.position}})
+    end
+  else
+    push($s, {command: "prop.set", params: {layer: "Art", path: "transform/scale", value: $first.scale}})
+    push($s, {command: "prop.set", params: {layer: "Art", path: "transform/position", value: $first.position}})
+  end
+  -- slate (top right) and scene slug (first panel of a scene, top left)
+  $slate = $p.id .. "  ·  " .. $p.shot
+  $sw = round(est_width($slate, 42, 0.56) + 48)
+  $s = concat($s, badge("slate", $slate, $SANS, "SemiBold", 42, "#EBEBEB", "#0E0E0E", 55, $W - 80 - $sw, 68, $sw))
+  if $p.first then
+    $gw = round(est_width($p.title, 60, 0.62) + 64)
+    $s = concat($s, badge("slug", $p.title, $SANS, "Bold", 60, "#FFFFFF", "#0E0E0E", 72, 80, 68, $gw))
+  end
+  -- captions: one box per voiced line, visible from its start until the next line
+  $i = 0
+  for $l in $p.lines
+    $chars = 60
+    $wrapped = split(word_wrap($l.text, $chars), "\n")
+    $longest = 0
+    for $w in $wrapped
+      $longest = max($longest, len($w))
+    end
+    $bw = round(min(2760, max(est_width($l.who, 42, 0.75), $longest * 42) + 128))
+    $bh = round(40 + 42 + 22 + len($wrapped) * 92 + 40)
+    $bx = round(($W - $bw) / 2)
+    $by = if $p.cap_top then 192 else $H - 112 - $bh end
+    $nm = "cap-" .. to_string($i)
+    push($s, {command: "layer.newShape", params: {kind: "rounded", name: $nm .. "-box", size: [$bw, $bh], fill: "#0E0E0E", fillOpacity: 87, position: [$bx + $bw / 2, $by + $bh / 2]}})
+    push($s, {command: "layer.newText", params: {text: upper($l.who), name: $nm .. "-who", position: [$bx + 64, $by + 40 + 34], size: 42, fill: $l.colour, font: $SANS, style: "Bold", tracking: 140, justify: "left"}})
+    push($s, {command: "layer.newText", params: {text: join($wrapped, "\n"), name: $nm .. "-line", position: [$bx + 64, $by + 40 + 42 + 22 + 70], size: 70, fill: "#FFFFFF", font: $MONO, style: "Regular", leading: 92, justify: "left"}})
+    $until = if $i + 1 < len($p.lines) then $p.lines[$i + 1].at else nil end
+    for $layer in [$nm .. "-box", $nm .. "-who", $nm .. "-line"]
+      if $l.at > 0 then
+        push($s, {command: "prop.addKey", params: {layer: $layer, path: "transform/opacity", time: max(0, $l.at - 1 / $FPS), value: 0}})
+        push($s, {command: "prop.addKey", params: {layer: $layer, path: "transform/opacity", time: $l.at, value: 100}})
+      end
+      if $until != nil then
+        push($s, {command: "prop.addKey", params: {layer: $layer, path: "transform/opacity", time: $until - 1 / $FPS, value: 100}})
+        push($s, {command: "prop.addKey", params: {layer: $layer, path: "transform/opacity", time: $until, value: 0}})
+      end
+    end
+    $i = $i + 1
+  end
+  return $s
+end
+
+fn must($r, $what)
+  if $r.exit_code != 0 then raise("SHOOT", $what .. ": rc " .. to_string($r.exit_code) .. " " .. take(trim($r.stderr .. " " .. $r.stdout), 600)) end
+  return $r
+end
+
+$proj = $work .. "/worm.ecproj"
+if $stage == "all" or $stage == "picture" then
+  $steps = []
+  for $p in $job.panels
+    $steps = concat($steps, panel_steps($p))
+  end
+  write_file($work .. "/steps.json", json_encode($steps))
+  $r = must(run_argv([$ec, "--empty", "run", "--commands", $work .. "/steps.json", "--save-as", $proj, "--json"], {timeout: 900}), "build")
+  $res = json_parse($r.stdout)
+  $skipped = []
+  for $x in $res.result
+    if $x.command == "edit.pasteSvg" and len($x.result.skipped ?? []) > 0 then $skipped = concat($skipped, $x.result.skipped) end
+  end
+  print("picture: " .. to_string(len($steps)) .. " steps, " .. to_string(len($job.panels)) .. " comps; svg elements skipped by paste (text is re-made): " .. join(unique($skipped), ","))
+end
+
+if $stage == "all" or $stage == "render" then
+  for $p in $job.panels
+    $dir = $work .. "/frames/" .. $p.id
+    if is_dir($dir) then run_argv_must(["rm", "-rf", $dir]) end
+    mkdir($dir)
+    $t0 = time()
+    must(run_argv([$ec, "--project", $proj, "--gpu", "render", "--comp", $p.id, "--out", $dir .. "/f.png", "--format", "png"], {timeout: 3600}), "render " .. $p.id)
+    $n = len(glob($dir .. "/*.png"))
+    print("render " .. $p.id .. ": " .. to_string($n) .. " frames in " .. to_string(round(time() - $t0)) .. " s")
+  end
+end
+
+if $stage == "all" or $stage == "av" then
+  $segs = []
+  for $p in $job.panels
+    push($segs, {frames: "frames/" .. $p.id, at_s: $p.start, duration_s: $p.dur})
+  end
+  $t = {
+    version: 1,
+    duration_s: $job.duration_s,
+    encode: {speed: 10, qp: 100, tile_cols: 4, tile_rows: 4, threads: 8, chunks: 1, keyint_s: 2},
+    video: {width: $W, height: $H, fps: $FPS, segments: $segs, crossfades: [], fade_in_s: 0, fade_out_s: 0.5},
+    audio: {sample_rate: 48000, channels: 2, master: {integrated_lufs: -15, true_peak_dbtp: -1.5, accept_ceiling_limited: true}, sources: $job.audio}
+  }
+  write_file($work .. "/timeline.json", json_encode($t, true))
+  $t0 = time()
+  $cpu = trim(run_argv_must(["nproc"]))
+  for $f in [$work .. "/worm.webm", $work .. "/poster.avif"]
+    if is_file($f) then remove($f) end   -- av refuses to overwrite
+  end
+  must(run_argv([$av, "render", $work .. "/timeline.json", "--out", $work .. "/worm.webm", "--cpu", $cpu, "--mem", "10G"], {timeout: 7200}), "av render")
+  print("av: worm.webm in " .. to_string(round(time() - $t0)) .. " s")
+  must(run_argv([$av, "frame", $work .. "/worm.webm", $work .. "/poster.avif", "--at", to_string($job.poster_at ?? 12)], {timeout: 600}), "poster")
+  print(trim(run_argv([$av, "probe", $work .. "/worm.webm"]).stdout))
+end

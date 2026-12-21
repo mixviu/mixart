@@ -1,0 +1,103 @@
+#!/opt/mix/bin/mix
+-- version: 0.2.0
+-- Voice every dialogue line with Google Cloud Text-to-Speech (Chirp 3 HD voices,
+-- one per character from cast.conf.mix). Every reply is cached by
+-- sha256(voice|rate|text), so a rebuild re-asks Google only for changed lines.
+--   mix voices.mix RUN_DIR [--scene CO] [--panels CO.1,CO.2]
+-- Writes RUN_DIR/tts/<panel>-<n>.wav and RUN_DIR/voices.json:
+--   {"<panel>": [{who, key, text, wav, seconds, cached}], ...}
+-- Credentials, first that is set:
+--   WORM_TTS=/path/adapter.mix  an adapter with the same CLI as this script's synth
+--                               (--text --out --voice --rate --cache; prints
+--                               {seconds, cached} as JSON), e.g. a key-store wrapper
+--   GOOGLE_TTS_KEY=/path/sa.json  a Google Cloud service-account key file with the
+--                               Text-to-Speech API enabled
+-- With a warm cache (RUN_DIR/tts-cache) neither is needed.
+$here = dirname(realpath(script_path()))
+$g = getopt(args(), {scene: {arg: true}, panels: {arg: true}})
+if len($g.rest) != 1 then raise("USAGE", "mix voices.mix RUN_DIR [--scene ID] [--panels A,B]") end
+$run = $g.rest[0]
+$data = json_parse(read_file($here .. "/panels.json"))
+$cast = load_data($here .. "/cast.conf.mix")
+$adapter = env("WORM_TTS", "")
+$cache = $run .. "/tts-cache"
+mkdir($run .. "/tts")
+mkdir($cache)
+$want = if $g.opts.panels != nil then split($g.opts.panels, ",") else nil end
+$token = nil
+
+-- Google's LINEAR16 reply: a 44-byte RIFF header, 16-bit mono at 48 kHz.
+fn wav_seconds($b)
+  return (bytes_len($b) - 44) / (48000 * 2)
+end
+
+fn access_token()
+  $kf = env("GOOGLE_TTS_KEY", "")
+  if $kf == "" then raise("TTS_NO_KEY", "line not in the cache: set GOOGLE_TTS_KEY (service-account JSON) or WORM_TTS (adapter)") end
+  $sa = json_parse(read_file($kf))
+  $now = time()
+  $claims = json_encode({iss: $sa.client_email, scope: "https://www.googleapis.com/auth/cloud-platform",
+    aud: "https://oauth2.googleapis.com/token", iat: $now, exp: $now + 3600})
+  $body = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" .. jwt_rs256_sign($claims, $sa.private_key)
+  $r = http_post("https://oauth2.googleapis.com/token", $body, {"Content-Type": "application/x-www-form-urlencoded"}, {timeout: 30})
+  if $r.status != 200 then raise("TTS_AUTH", "token exchange HTTP " .. to_string($r.status)) end
+  return json_parse($r.body).access_token
+end
+
+fn synth($text, $out, $voice, $rate)
+  global $token
+  $cpath = $cache .. "/" .. hash_sha256($voice .. "|" .. to_string($rate) .. "|" .. $text) .. ".wav"
+  if is_file($cpath) then
+    $b = read_file_bytes($cpath)
+    write_file($out, $b)
+    return {seconds: wav_seconds($b), cached: true}
+  end
+  if $adapter != "" then
+    return json_parse(run_argv_must(["/opt/mix/bin/mix", $adapter, "--text", $text, "--out", $out, "--voice", $voice, "--rate", to_string($rate), "--cache", $cache], {timeout: 150}))
+  end
+  if $token == nil then $token = access_token() end
+  $req = json_encode({input: {text: $text}, voice: {languageCode: substr($voice, 0, 5), name: $voice},
+    audioConfig: {audioEncoding: "LINEAR16", speakingRate: $rate, pitch: 0, sampleRateHertz: 48000}})
+  $r = http_post("https://texttospeech.googleapis.com/v1/text:synthesize", $req,
+    {"Authorization": "Bearer " .. $token, "Content-Type": "application/json"}, {timeout: 60})
+  if $r.status != 200 then raise("TTS_API", "HTTP " .. to_string($r.status) .. ": " .. take(to_string($r.body), 300)) end
+  $b = base64_decode(json_parse($r.body).audioContent)
+  write_file($cpath, $b)
+  write_file($out, $b)
+  return {seconds: wav_seconds($b), cached: false}
+end
+
+-- "FEDBOOK (V.O.)" -> FEDBOOK; "SCRIBE (CONT’D)" -> SCRIBE
+fn speaker($who)
+  return trim(re_replace($who, "\\s*\\(.*$", ""))
+end
+-- Stage directions in brackets are for the actor, not the voice.
+fn spoken($text)
+  return trim(re_replace(re_replace($text, "\\([^)]*\\)", ""), "\\s+", " "))
+end
+
+$out = {}
+$chars = 0
+$fresh = 0
+for $p in $data.panels
+  if $g.opts.scene != nil and $p.scene != $g.opts.scene then continue end
+  if $want != nil and not contains($want, $p.id) then continue end
+  $lines = []
+  $n = 0
+  for $d in $p.dialogue
+    $k = speaker($d.who)
+    $c = $cast[$k]
+    if $c == nil then raise("CAST", $p.id .. ": no voice for " .. $d.who) end
+    $say = spoken($d.text)
+    if len($say) == 0 then continue end
+    $rel = "tts/" .. $p.id .. "-" .. to_string($n) .. ".wav"
+    $r = synth($say, $run .. "/" .. $rel, $c.voice, to_number(to_string($c.rate)))
+    push($lines, {who: $d.who, key: $k, text: $d.text, wav: $rel, seconds: $r.seconds, cached: $r.cached})
+    $chars = $chars + len($say)
+    if not $r.cached then $fresh = $fresh + len($say) end
+    $n = $n + 1
+  end
+  $out[$p.id] = $lines
+end
+write_file($run .. "/voices.json", json_encode($out, true))
+print("voices: " .. to_string(len(keys($out))) .. " panels, " .. to_string($chars) .. " characters (" .. to_string($fresh) .. " sent to Google) -> " .. $run .. "/voices.json")

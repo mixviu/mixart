@@ -41,6 +41,7 @@ MixViu channel.
 ```text
 wallpapers/         desktop backgrounds (with their source scripts)
 lemnos/             the Cyclopes of Lemnos: Ailien's story, shot by shot
+the-worm/           The Worm: an animated story, a voiced animatic made by Mix scripts
 manifest.conf.mix   every published file: path, bytes, sha256, how it was made
 ```
 

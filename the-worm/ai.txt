@@ -1,0 +1,99 @@
+---
+updated: 2026-12-21
+scope: /the-worm/
+parent: https://mixviu.ai/ai.txt
+---
+
+# The Worm: a voiced animatic made entirely by Mix scripts
+
+The Worm is an animated story by Mark Constable and Rodrigo, CC0 1.0. Ep. 1,
+"Opt-In", is a voiced animatic: 74 storyboard panels (SVG drawings) shot with
+camera moves, one synthetic voice per character, synthesised sound and music
+beds, encoded as 4K AV1/Opus WebM. This file tells an AI agent how to rebuild
+it, change it, and push it further.
+
+Film: https://github.com/mixviu/mixart/releases/download/the-worm-ep1-2026-12-21/the-worm-ep1.webm
+Story behind it: https://mixviu.ai/the-worm/
+
+## The pipeline
+
+    source/storyboard.html --parse.mix--> ep1/panels.json
+    panels.json + cast.conf.mix --voices.mix--> tts/*.wav (Google TTS, cached)
+    score.conf.mix --sound.mix--> audio/<cue>.wav, audio/bed-*.wav
+    build.mix: speech sets panel timing -> job.json (panels + av audio sources)
+    shoot.mix: job.json -> worm.ecproj (EffectCraft) -> frames/<panel>/f_NNNNN.png
+               -> timeline.json -> av render -> worm.webm (+ poster.avif)
+
+Hosts: build.mix needs the TTS credentials, and shoot.mix needs EffectCraft
+and av (a MixViu desk). They can be the same machine. `build.mix --host DESK`
+ships the job over ssh and fetches the film back.
+
+## Run it
+
+    GOOGLE_TTS_KEY=/path/sa.json mix ep1/build.mix WORK --scene all --stage local
+    mix ep1/shoot.mix WORK                  # stages: picture, render, av (default all)
+
+- `--scene CO` builds only the cold open (16 s, about 90 s end to end). Use it
+  to try a change before the full film (about 35 min: frames ~8 min, av ~25 min).
+- `shoot.mix WORK --stage picture` builds the EffectCraft project only. Then
+  `effectcraft-cli --project WORK/worm.ecproj render-frame --comp 1.5 --time 2
+  --max-side 1280 --out x.png` previews one panel at one moment, in milliseconds.
+- Voices are cached in WORK/tts-cache by sha256(voice|rate|text). Copy the
+  cache along with WORK and nothing is sent to Google again. Only changed
+  lines are re-voiced.
+
+## Where to change what
+
+- A line of dialogue: edit source/storyboard.html (the panel's `.dlg`) and the
+  screenplay. parse.mix runs again on its own when the storyboard is newer.
+- A voice: ep1/cast.conf.mix (`voice`, `rate`). List voices with the Text-to-Speech
+  API `GET /v1/voices?languageCode=en-AU`; each Chirp 3 HD voice exists in every
+  English locale (en-AU, en-GB, en-US), so the locale only changes the accent.
+- A sound: ep1/score.conf.mix maps panels to cues `[name, at_s, every_s, gain]`.
+  A new cue is one line in sound.mix's `$CUES`: a duration, an expression of
+  t (seconds) and r (uniform noise 0..1), and an optional biquad filter.
+- A camera move: `cam()` in shoot.mix turns the storyboard's camera note into
+  a zoom and a window position on the 3840x2160 art. Unknown notes hold still.
+- Panel timing: score.conf.mix `voice: {lead_s, gap_s, tail_s}`.
+
+## Pitfalls (each cost a run)
+
+- EffectCraft's `edit.pasteSvg` keeps shapes but skips `<text>` (it reports
+  `skipped: ["text"]`). shoot.mix re-makes each text element as a text layer
+  parented to the art, in SVG units. Fonts map to the desk's Adwaita Sans/Mono.
+- The pasted art layer's anchor is the viewBox centre (240,135), so scale 800 %
+  fills 4K. Camera keyframes go on that layer's scale and position.
+- av refuses to overwrite its output, wants every audio path inside the
+  timeline's folder, and has no zoom or pan of its own. Motion is made in
+  EffectCraft.
+- av 0.1.2 checks the audio sources only after it has encoded all the video.
+  A fade longer than its source (a 0.3 s fade on a 0.12 s cue) threw away 24
+  minutes of encoding. Check the audio half first with
+  `av audio` on an audio-only timeline `{version, sample_rate, channels,
+  duration_s, sources, master}`: it fails in seconds.
+- The master is -15 LUFS / -1.5 dBTP, not the changelog's -14 / -1. This film
+  has a wide loudness range (silent panels, quiet beds), so reaching -14
+  means limiting the speech by about 6 dB, and the Opus encode then overshoots
+  the ceiling. av refuses that master, and `accept_ceiling_limited` doesn't
+  help, because it never excuses an encoded peak over the ceiling. Tested side by
+  side with `av audio`: -16/-1, -16/-1.5 and -15/-1.5 all pass, and -14/-1.5
+  doesn't. sound.mix also scales any cue that passes full scale down to a
+  0.89 peak (bass and smash used to clip) and gives every cue a 3 ms attack.
+- In Mix, `$map.e(...)` calls the builtin `e()` instead of a lambda stored in
+  field `e`. Copy the field into a local first (`$fx = $c.e; $fx(t, r)`).
+  Mix has no `sinh`, so sound.mix defines one.
+- Don't use ffmpeg or a browser. mixart publishes AVIF, Opus and AV1/Opus
+  WebM only, and MixViu's `av` makes them all.
+
+## Ideas to take it further
+
+See https://mixviu.ai/the-worm/#next. In short: mouth and blink animation
+from the voice's loudness, characters as separate layers so they move within
+a panel, transitions between scenes, a composed score, per-line voice
+direction (SSML pauses and emphasis), and Ep. 2.
+
+## Licence
+
+CC0 1.0. Voices are Google Cloud TTS output: our data under Google's Cloud
+terms, with no ownership claimed by Google. Don't use them to train a speech model
+(that clause binds whoever made them through Google's service).

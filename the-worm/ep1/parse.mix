@@ -1,0 +1,90 @@
+#!/opt/mix/bin/mix
+-- version: 0.2.0
+-- The Worm, Ep. 1 animatic: storyboard HTML -> panels.json.
+--   mix parse.mix [storyboard.html]
+-- One row per panel: id, scene, tc (seconds), dur, shot, camera, tone,
+-- dialogue [{who, text}], sfx, svg. The storyboard is the shot list.
+$root = dirname(realpath(script_path()))
+$src = $root .. "/../source/storyboard.html"
+if len(args()) > 0 then
+  $src = args()[0]
+end
+$h = read_file($src)
+
+function strip_tags($s)
+  $t = re_replace($s, "<[^>]+>", "")
+  $t = replace($t, "&amp;", "&")
+  $t = replace($t, "&nbsp;", " ")
+  return trim(re_replace($t, "\\s+", " "))
+end
+
+function tc_secs($s)
+  $p = split($s, ":")
+  return to_number($p[0]) * 60 + to_number($p[1])
+end
+
+-- Scenes: section.scene, heading + logline.
+$scenes = []
+for $m in re_find($h, "<section class=\"scene\" id=\"sc-([^\"]+)\"><div class=\"scene-head\"><h2>([\\s\\S]*?)</h2><p>([\\s\\S]*?)<span class=\"meta\">")
+  push($scenes, {id: $m.groups[0], at: $m.start, title: strip_tags($m.groups[1]), logline: strip_tags($m.groups[2])})
+end
+
+$panels = []
+$found = re_find($h, "<article class=\"panel\" id=\"p-([^\"]+)\">([\\s\\S]*?)</article>")
+for $m in $found
+  $body = $m.groups[1]
+  $scene = nil
+  for $sc in $scenes
+    if $sc.at < $m.start then
+      $scene = $sc.id
+    end
+  end
+  $svg = re_find($body, "<svg[\\s\\S]*?</svg>")[0].match
+  $tc = re_find($body, "<span class=\"tc\">([0-9:]+)</span>")[0].groups[0]
+  $shot = strip_tags(re_find($body, "<span class=\"shot\">([\\s\\S]*?)</span>")[0].groups[0])
+  $cam = strip_tags(re_find($body, "<dd>([\\s\\S]*?)</dd>")[0].groups[0])
+  $dm = re_find($cam, "([0-9.]+)s\\s*$")
+  if len($dm) == 0 then
+    raise("NO_DURATION", "panel " .. $m.groups[0] .. ": camera note has no duration: " .. $cam)
+  end
+  $tone = ""
+  $tm = re_find($body, "<span class=\"tone\">[\\s\\S]*?</i>([\\s\\S]*?)</span>")
+  if len($tm) > 0 then
+    $tone = strip_tags($tm[0].groups[0])
+  end
+  $dlg = []
+  for $d in re_find($body, "<p><b>([\\s\\S]*?)</b>([\\s\\S]*?)</p>")
+    push($dlg, {who: strip_tags($d.groups[0]), text: strip_tags($d.groups[1])})
+  end
+  $sfx = ""
+  $sm = re_find($body, "<p class=\"sfx\"><span>SFX</span>([\\s\\S]*?)</p>")
+  if len($sm) > 0 then
+    $sfx = strip_tags($sm[0].groups[0])
+  end
+  $action = ""
+  $am = re_find($body, "<p class=\"action\">([\\s\\S]*?)</p>")
+  if len($am) > 0 then
+    $action = strip_tags($am[0].groups[0])
+  end
+  push($panels, {id: $m.groups[0], scene: $scene, tc: tc_secs($tc), dur: to_number($dm[0].groups[0]),
+    shot: $shot, camera: trim(re_replace($cam, "·\\s*[0-9.]+s\\s*$", "")), tone: $tone,
+    dialogue: $dlg, sfx: $sfx, action: $action, svg: $svg})
+end
+
+-- Check the timecodes agree with the running sum of durations.
+$t = 0.0
+$drift = 0
+for $p in $panels
+  if abs($p.tc - $t) > 1.01 then
+    eprint("tc drift at " .. $p.id .. ": storyboard " .. $p.tc .. "s, running sum " .. $t .. "s")
+    $drift = $drift + 1
+  end
+  $t = $t + $p.dur
+end
+
+$sc_out = []
+for $sc in $scenes
+  push($sc_out, {id: $sc.id, title: $sc.title, logline: $sc.logline})
+end
+write_file($root .. "/panels.json", json_encode({scenes: $sc_out, panels: $panels, total: $t}))
+print(len($scenes) .. " scenes, " .. len($panels) .. " panels, " .. $t .. " s total, " .. $drift .. " timecode drifts")

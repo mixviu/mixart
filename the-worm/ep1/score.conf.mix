@@ -1,0 +1,60 @@
+-- score.conf.mix: The Worm Ep. 1 cue sheet (ported from the first animatic build, 2026-12-16).
+-- cues: panel -> [[cue, at seconds, repeat every (0 = once), gain]]; cue names are sound.mix's.
+-- beds: Fedbook = warm, Scribe = cold, else neutral; bed_override wins ("none" = silence).
+{
+  cues: {
+    "CO.1": [["tick", 0.4, 0.5, 0.6]],
+    "CO.2": [["rewind", 0.1, 0, 1.0]],
+    "CO.3": [["bloop", 1.4, 0, 1.0]],
+    "CO.4": [["bass", 0.0, 0, 1.0]],
+    "1.1": [["tick", 0.15, 0, 1.2], ["birds", 1.0, 1.4, 0.8]],
+    "1.2": [["boop", 0.3, 0.8, 0.8]],
+    "1.5": [["thud", 0.4, 0, 1.0]],
+    "1.8": [["squeak", 0.9, 0, 1.0]],
+    "1.12": [["clack", 1.4, 0, 1.0]],
+    "1.13": [["boop", 0.3, 0.8, 0.35]],
+    "2.1": [["tick", 0.1, 0.45, 0.5], ["rumble", 0.0, 0, 0.8]],
+    "2.2": [["chime", 0.3, 0, 0.9]],
+    "2.3": [["rumble", 0.0, 0, 0.8]],
+    "2.4": [["wrong", 0.6, 0, 1.0]],
+    "3.1": [["hum", 0.0, 0, 1.0], ["tick", 0.5, 0.18, 0.35]],
+    "3.2": [["ching", 1.2, 0, 0.9]],
+    "3.7": [["jingle", 0.2, 0, 1.0], ["squeak", 0.6, 0.35, 0.6]],
+    "4.1": [["traffic", 0.0, 0, 1.0], ["hum", 0.0, 0, 0.6]],
+    "4.2": [["skid", 0.2, 0, 0.9], ["thud", 1.6, 1.0, 0.8], ["clack", 3.4, 0.25, 0.7]],
+    "4.3": [["traffic", 0.0, 0, 0.6]],
+    "4.4": [["traffic", 0.0, 0, 0.6]],
+    "4.5": [["traffic", 0.0, 0, 0.6]],
+    "4.6": [["traffic", 0.0, 0, 0.6]],
+    "4.7": [["traffic", 0.0, 0, 0.6]],
+    "5.1": [["hum", 0.0, 0, 1.0], ["scrape", 2.0, 0, 0.9]],
+    "5.2": [["whisper", 0.2, 2.4, 0.7], ["hum", 0.0, 0, 0.7]],
+    "5.3": [["hum", 0.0, 0, 0.7]],
+    "5.4": [["hum", 0.0, 0, 0.7]],
+    "5.5": [["chime", 0.4, 0, 0.35], ["hum", 0.0, 0, 0.7]],
+    "6.1": [["thud", 0.2, 0.3, 0.8], ["scrape", 0.4, 0, 0.8]],
+    "6.2": [["bloop", 0.3, 0.3, 0.8]],
+    "6.5": [["sting", 0.0, 0, 1.0]],
+    "6.6": [["thud", 1.0, 0, 0.6]],
+    "7.2": [["tick", 0.3, 0.3, 0.4]],
+    "7.7": [["ching", 0.5, 1.1, 0.8]],
+    "7.10": [["smash", 0.0, 0, 1.0]],
+    "7.11": [["glitch", 0.3, 0, 1.0]],
+    "8.1": [["gurgle", 0.3, 0, 0.8], ["birds", 1.2, 1.6, 0.8]],
+    "8.2": [["boop", 0.3, 0.8, 0.8]],
+    "8.3": [["doorbell", 0.4, 0, 1.0]],
+    "9.2": [["tick", 0.6, 0, 1.0]],
+    "10.1": [["startup", 0.2, 0, 0.9]],
+    "10.3": [["tick", 0.5, 0, 1.0]],
+    "10.5": [["squeak", 0.3, 0.22, 0.5], ["boop", 1.4, 0, 0.8]],
+    "10.7": [["chime", 0.4, 0, 0.9]],
+    "10.8": [["squeak", 0.3, 0, 1.0]]
+  },
+  bed_override: {"CO.1": "drone", "CO.2": "drone", "4.8": "none", "5.6": "none", "7.3": "none", "7.4": "none", "7.5": "none", "7.6": "none", "10.8": "none"},
+  -- Panels whose art carries its own words near the bottom: the caption goes up top.
+  cap_top: ["3.7", "5.4", "10.8"],
+  -- Voice timing (the changelog's rule: the speech sets the beat): lead-in before the
+  -- first line, gap between lines, tail after the last; a panel never gets shorter
+  -- than the storyboard's duration.
+  voice: {lead_s: 0.6, gap_s: 0.35, tail_s: 0.6}
+}

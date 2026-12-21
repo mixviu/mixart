@@ -1,0 +1,12 @@
+-- cast.conf.mix: who speaks with which Google Cloud TTS voice (Chirp 3 HD).
+-- Keys are the screenplay's speaker names without (V.O.)/(O.S.)/(CONT'D).
+-- rate: speaking rate (1 = normal). colour: the caption's speaker label.
+-- Voices are synthetic (Google Cloud Text-to-Speech); credited as such.
+{
+  TEO: {voice: "en-AU-Chirp3-HD-Algenib", rate: 1.0, colour: "#B9C9A6", note: "40s, sardonic, gravelly"},
+  NELL: {voice: "en-AU-Chirp3-HD-Sulafat", rate: 1.0, colour: "#F0A38C", note: "40s, warm, practical"},
+  KAI: {voice: "en-AU-Chirp3-HD-Zubenelgenubi", rate: 1.05, colour: "#F2B640", note: "20s courier, casual"},
+  GRUBBY: {voice: "en-US-Chirp3-HD-Laomedeia", rate: 1.1, colour: "#F7B6C8", note: "chirpy worm, upbeat"},
+  SCRIBE: {voice: "en-GB-Chirp3-HD-Schedar", rate: 0.95, colour: "#B4C6D4", note: "calm, dry AI"},
+  FEDBOOK: {voice: "en-US-Chirp3-HD-Despina", rate: 0.95, colour: "#E39A2D", note: "warm corporate voice-over"}
+}

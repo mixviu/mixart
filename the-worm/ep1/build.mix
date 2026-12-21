@@ -1,0 +1,125 @@
+#!/opt/mix/bin/mix
+-- version: 0.1.0
+-- The Worm prototype, hub side: voices, sound and the job for the desk.
+--   mix build.mix WORK_DIR [--scene CO|all] [--host DESK] [--stage local|ship|all]
+-- local: Google TTS for every line (voices.mix, cached), every cue and bed
+--        synthesised in Mix (sound.mix), panel timing from the speech, and
+--        WORK_DIR/job.json (panels + av audio sources)
+-- ship:  copy WORK_DIR and shoot.mix to HOST, run shoot.mix there (EffectCraft
+--        picture, av render), fetch worm.webm and poster.avif back
+-- No ffmpeg, no browser: the picture is EffectCraft, the encode is MixViu's av.
+$here = dirname(realpath(script_path()))
+$g = getopt(args(), {scene: {arg: true}, host: {arg: true}, stage: {arg: true}})
+if len($g.rest) != 1 then raise("USAGE", "mix build.mix WORK_DIR [--scene CO] [--host DESK] [--stage local|ship|all]") end
+$work = $g.rest[0]
+mkdir($work)
+$work = realpath($work)
+$scene = $g.opts.scene ?? "CO"
+$host = $g.opts.host
+$stage = $g.opts.stage ?? "all"
+if $host == nil and $stage != "local" then raise("USAGE", "--host DESK is needed to ship the job (or use --stage local and run shoot.mix yourself)") end
+$FPS = 30
+$mix = "/opt/mix/bin/mix"
+-- panels.json is derived from the storyboard: (re)made when missing or older
+if not is_file($here .. "/panels.json") or stat($here .. "/panels.json").mtime < stat($here .. "/../source/storyboard.html").mtime then
+  run_argv_must([$mix, $here .. "/parse.mix"], {timeout: 120})
+end
+$data = json_parse(read_file($here .. "/panels.json"))
+$cast = load_data($here .. "/cast.conf.mix")
+$score = load_data($here .. "/score.conf.mix")
+
+fn wav_s($path)
+  return (stat($path).size - 44) / (48000 * 2)
+end
+fn frames($s)
+  return ceil($s * 30 - 0.0001) / 30
+end
+fn db($g)
+  return 20 * log($g, 10)
+end
+fn bed_kind($p)
+  $o = $score.bed_override[$p.id]
+  if $o != nil then return $o end
+  $t = lower($p.tone ?? "")
+  return if $t == "fedbook" then "warm" elif $t == "scribe" then "cold" else "neutral" end
+end
+
+if $stage == "local" or $stage == "all" then
+  run_argv_must(concat([$mix, $here .. "/voices.mix", $work], if $scene == "all" then [] else ["--scene", $scene] end), {timeout: 3600})
+  $voices = json_parse(read_file($work .. "/voices.json"))
+  $titles = {}
+  for $s in $data.scenes
+    $titles[$s.id] = $s.title
+  end
+  mkdir($work .. "/audio")
+  if not is_file($work .. "/audio/tick.wav") then
+    run_argv_must([$mix, $here .. "/sound.mix", "cues", $work .. "/audio"], {timeout: 900})
+  end
+  $v = $score.voice
+  $panels = []
+  $audio = []
+  $at = 0
+  $prev_scene = nil
+  for $p in $data.panels
+    if $scene != "all" and $p.scene != $scene then continue end
+    -- speech sets the beat: lead, lines with gaps, tail; never shorter than the board
+    $lines = []
+    $t = $v.lead_s
+    for $l in $voices[$p.id] ?? []
+      push($lines, {who: $l.who, text: re_replace($l.text, "^\\([^)]*\\)\\s*", ""), colour: $cast[$l.key].colour, at: $t})
+      push($audio, {path: $l.wav, at_s: $at + $t, from_s: 0, to_s: $l.seconds, gain_db: 0, fade_in_s: 0, fade_out_s: 0})
+      $t = $t + $l.seconds + $v.gap_s
+    end
+    $need = if len($lines) > 0 then $t - $v.gap_s + $v.tail_s else 0 end
+    $dur = frames(max($p.dur, $need))
+    -- cues: [name, at, every, gain]; a repeating cue runs to the panel's end
+    for $c in $score.cues[$p.id] ?? []
+      $len = wav_s($work .. "/audio/" .. $c[0] .. ".wav")
+      $ct = $c[1]
+      while $ct < $dur
+        -- a cue past the panel end gets 0.5 s of grace, then a fade (never longer than half of it)
+        $to = min($len, $dur - $ct + 0.5)
+        push($audio, {path: "audio/" .. $c[0] .. ".wav", at_s: $at + $ct, from_s: 0, to_s: $to, gain_db: db($c[3]) - 4, fade_in_s: 0, fade_out_s: if $to < $len then min(0.3, $to / 2) else 0 end})
+        if $c[2] <= 0 then break end
+        $ct = $ct + $c[2]
+      end
+    end
+    push($panels, {id: $p.id, scene: $p.scene, title: $titles[$p.scene], first: $p.scene != $prev_scene, start: $at, dur: $dur,
+      shot: $p.shot, camera: $p.camera, svg: $p.svg, lines: $lines, cap_top: contains($score.cap_top, $p.id), bed: bed_kind($p)})
+    $prev_scene = $p.scene
+    $at = $at + $dur
+  end
+  -- beds: one WAV per run of panels sharing a kind (0.4 s fades)
+  $i = 0
+  while $i < len($panels)
+    $k = $panels[$i].bed
+    $j = $i
+    $len = 0
+    while $j < len($panels) and $panels[$j].bed == $k
+      $len = $len + $panels[$j].dur
+      $j = $j + 1
+    end
+    if $k != "none" then
+      $f = "audio/bed-" .. $panels[$i].id .. "-" .. $k .. ".wav"
+      run_argv_must([$mix, $here .. "/sound.mix", "bed", $k, to_string($len), $work .. "/" .. $f], {timeout: 900})
+      push($audio, {path: $f, at_s: $panels[$i].start, from_s: 0, to_s: $len, gain_db: 0, fade_in_s: 0, fade_out_s: 0})
+    end
+    $i = $j
+  end
+  $job = {fps: $FPS, scene: $scene, duration_s: $at, poster_at: min($at - 0.5, 8), panels: $panels, audio: $audio}
+  write_file($work .. "/job.json", json_encode($job, true))
+  print(fmt("job: %d panels, %.2f s, %d audio sources -> %s/job.json", len($panels), $at, len($audio), $work))
+end
+
+if $stage == "ship" or $stage == "all" then
+  $remote = "/var/tmp/the-worm-" .. lower($scene)
+  run_argv_must(["ssh", $host, "mkdir -p " .. $remote], {timeout: 60})
+  run_argv_must(["scp", "-q", "-r", $work .. "/job.json", $work .. "/audio", $work .. "/tts", $here .. "/shoot.mix", $host .. ":" .. $remote .. "/"], {timeout: 900})
+  print("shipped to " .. $host .. ":" .. $remote)
+  $t0 = time()
+  $r = run_argv(["ssh", $host, "/opt/mix/bin/mix " .. $remote .. "/shoot.mix " .. $remote], {timeout: 14400})
+  print(trim($r.stdout))
+  if $r.exit_code != 0 then raise("SHOOT", "rc " .. to_string($r.exit_code) .. ": " .. take(trim($r.stderr), 1500)) end
+  run_argv_must(["scp", "-q", $host .. ":" .. $remote .. "/worm.webm", $host .. ":" .. $remote .. "/poster.avif", $work .. "/"], {timeout: 900})
+  print(fmt("shot in %d s -> %s/worm.webm (%d bytes)", round(time() - $t0), $work, stat($work .. "/worm.webm").size))
+end

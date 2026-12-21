@@ -1,0 +1,102 @@
+# The Worm
+
+An experimental animated story by Mark Constable and Rodrigo.
+**Episode 1, "Opt-In"**: a man who refuses to click the cute AI worm living in
+his partner's social app discovers that the agents aren't working for people.
+People are working for the agents.
+
+[**Watch Ep. 1 (WebM, 5 min 47 s)**](https://github.com/mixviu/mixart/releases/download/the-worm-ep1-2026-12-21/the-worm-ep1.webm)
+· [the story behind it](https://mixviu.ai/the-worm/)
+· [ai.txt](ai.txt) (how an AI agent can rebuild or extend it)
+
+![The Worm, Ep. 1](poster.avif)
+
+This first cut is a **voiced animatic**. The storyboard's 74 drawn panels are
+shot with camera moves, every character has a voice, and the sound effects and
+music beds are synthesised. It's a sketch of the film, made entirely by Mix
+scripts. Rendering it from the source takes about 35 minutes on one desk.
+
+## Layout
+
+```text
+source/screenplay.md     the Ep. 1 screenplay
+source/storyboard.html   the storyboard: 11 scenes, 74 panels, each an SVG drawing
+                         with shot, camera, dialogue and sound notes (open it in a browser)
+ep1/parse.mix            storyboard -> panels.json (the shot list as data)
+ep1/cast.conf.mix        who speaks with which voice
+ep1/score.conf.mix       the cue sheet: which sound when, and the music beds
+ep1/voices.mix           every line through Google Cloud Text-to-Speech, cached
+ep1/sound.mix            every cue and bed, synthesised sample by sample in Mix
+ep1/build.mix            hub side: voices + sound + timing -> job.json, then ships it
+ep1/shoot.mix            desk side: EffectCraft picture -> PNG frames -> av -> WebM
+poster.avif              a frame of the film
+```
+
+## Make it
+
+On a MixViu desk with EffectCraft (`mix tools/install.mix --extra effectcraft --yes`
+from the MixViu repository) and `av`:
+
+```text
+GOOGLE_TTS_KEY=/path/service-account.json \
+  mix ep1/build.mix /tmp/worm --scene all --stage local   # or --scene CO: the cold open only
+mix ep1/shoot.mix /tmp/worm                                # picture, frames, encode
+```
+
+`--stage local` makes the voices, the sound and `job.json`. `shoot.mix` builds
+the EffectCraft project, renders the frames and encodes. When the voices are
+made on one host and the film on another, `build.mix --host DESK` (the
+default stage, `all`) copies the job to the desk over ssh, runs `shoot.mix`
+there and fetches the film. The
+output is `worm.webm`: 4K AV1 video with Opus audio mastered to -14 LUFS.
+Rendering needs no ffmpeg and no web browser.
+
+## How it was made
+
+1. **Story.** Mark and Rodrigo wrote the screenplay and drew the storyboard as
+   SVG panels (December 2026).
+2. **Shot list.** `parse.mix` reads the storyboard HTML into data: each
+   panel's drawing, timing, shot, camera note, dialogue and sound note.
+3. **Voices.** One Google Chirp 3 HD voice per character. The speech sets the
+   pace: a panel stretches to fit its lines (with a lead-in, a gap between
+   lines and a tail) but never runs shorter than the storyboard says. That's
+   why the 272 s storyboard runs 347 s once voiced.
+4. **Sound.** 25 cues (ticks, bloops, thuds, rewinds, chimes, traffic...) and
+   4 music beds (warm for Fedbook, cold for Scribe, neutral, drone) are
+   formulas of time, written straight to WAV by Mix. Noise comes from a seeded
+   generator, so every build is identical.
+5. **Picture.** EffectCraft pastes each panel's SVG as vector shapes at 800 %
+   (480x270 to 3840x2160). The SVG's text is rebuilt as text layers, and the
+   camera note ("slow push in", "whip pan", "handheld") becomes keyframes.
+   Each panel also gets a slate, a scene title and a caption for every spoken
+   line, shown from the moment the line starts.
+6. **Encode.** MixViu's `av` takes the PNG frames and every voice, cue and
+   bed as one timeline, masters the audio and writes AV1/Opus WebM.
+
+The very first animatic (16 December 2026) used headless Chrome and ffmpeg.
+This version replaces both with EffectCraft and MixViu's own `av`, so the
+whole pipeline runs on MixViu.
+
+## What's next
+
+See [mixviu.ai/the-worm](https://mixviu.ai/the-worm/#next) for the list: lip
+and blink animation, characters moving within a panel, transitions, real
+music, a second pass on the voices, and episode 2.
+
+## Licence and provenance
+
+CC0 1.0, like everything in mixart. Mark and Rodrigo dedicate the story,
+storyboard, scripts and film to the public domain.
+
+- **Voices** are synthetic, generated with Google Cloud Text-to-Speech from our
+  script. Under Google's Cloud terms the generated audio is our data, and
+  Google claims no ownership and sets no limits on publishing (checked
+  2026-12-21). The terms do forbid *us* from using the output to train a
+  competing speech model.
+- **Text in the frames** is rendered with the desk's system fonts (Adwaita Sans
+  and Mono); no font ships here.
+- **Everything else** (drawings, sound, music, scripts) is our own work.
+
+The film is an asset of the mixart release
+[the-worm-ep1-2026-12-21](https://github.com/mixviu/mixart/releases/tag/the-worm-ep1-2026-12-21);
+check it against that release's `SHA256SUMS`.

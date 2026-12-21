@@ -1,0 +1,433 @@
+#!/opt/mix/bin/mix
+-- version: 0.1.0
+-- "Opt-In (Hi! Hi!)", The Worm's song, voiced as rhythmic spoken word over a
+-- backing made in Mix (Mark, 2026-12-21: audio only, no picture yet).
+--   mix song.mix RUN_DIR [--stage all|voices|music|timeline|av]
+-- voices:   every line through Google TTS with the Ep. 1 cast (cached; same
+--           credentials as ../ep1/voices.mix: WORM_TTS adapter or GOOGLE_TTS_KEY)
+-- music:    one-bar loops (drums, bass, pads, Grubby's glockenspiel tune and its
+--           cold reprise, drone) + the sound.mix cues
+-- timeline: lines on half-bars, the speech sets each section's length -> timeline.json
+-- av:       av audio -> song.opus + song.wav (needs av: a MixViu desk)
+-- all runs every stage; av only where av is installed.
+$here = dirname(realpath(script_path()))
+$g = getopt(args(), {stage: {arg: true}})
+if len($g.rest) != 1 then raise("USAGE", "mix song.mix RUN_DIR [--stage all|voices|music|timeline|av]") end
+$run = $g.rest[0]
+$stage = $g.opts.stage ?? "all"
+$song = load_data($here .. "/song.conf.mix")
+$cast = load_data($here .. "/../ep1/cast.conf.mix")
+$mix = "/opt/mix/bin/mix"
+mkdir($run)
+
+$SR = 48000
+$PI2 = 6.283185307179586
+$BEAT = 60 / $song.bpm
+$BAR = 4 * $BEAT
+$HALF = 2 * $BEAT
+
+fn wav_s($path)
+  return (bytes_len(read_file_bytes($path)) - 44) / ($SR * 2)
+end
+
+-- ---------------------------------------------------------------- voices
+$adapter = env("WORM_TTS", "")
+if $adapter == "" and is_file(env("HOME") .. "/.viu/media/pipeline/tts.mix") then
+  $adapter = env("HOME") .. "/.viu/media/pipeline/tts.mix"
+end
+$token = nil
+
+fn access_token()
+  $kf = env("GOOGLE_TTS_KEY", "")
+  if $kf == "" then raise("TTS_NO_KEY", "line not in the cache: set GOOGLE_TTS_KEY (service-account JSON) or WORM_TTS (adapter)") end
+  $sa = json_parse(read_file($kf))
+  $now = time()
+  $claims = json_encode({iss: $sa.client_email, scope: "https://www.googleapis.com/auth/cloud-platform",
+    aud: "https://oauth2.googleapis.com/token", iat: $now, exp: $now + 3600})
+  $body = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" .. jwt_rs256_sign($claims, $sa.private_key)
+  $r = http_post("https://oauth2.googleapis.com/token", $body, {"Content-Type": "application/x-www-form-urlencoded"}, {timeout: 30})
+  if $r.status != 200 then raise("TTS_AUTH", "token exchange HTTP " .. to_string($r.status)) end
+  return json_parse($r.body).access_token
+end
+
+-- One line, one voice -> RUN/tts/<file>.wav; seconds. Cached by sha256(voice|rate|text).
+fn synth($text, $file, $voice, $rate)
+  global $token
+  $cache = $run .. "/tts-cache"
+  $out = $run .. "/tts/" .. $file
+  $cpath = $cache .. "/" .. hash_sha256($voice .. "|" .. to_string($rate) .. "|" .. $text) .. ".wav"
+  if is_file($cpath) then
+    write_file($out, read_file_bytes($cpath))
+    return wav_s($out)
+  end
+  if $adapter != "" then
+    run_argv_must([$mix, $adapter, "--text", $text, "--out", $out, "--voice", $voice, "--rate", to_string($rate), "--cache", $cache], {timeout: 150})
+    return wav_s($out)
+  end
+  if $token == nil then $token = access_token() end
+  $req = json_encode({input: {text: $text}, voice: {languageCode: substr($voice, 0, 5), name: $voice},
+    audioConfig: {audioEncoding: "LINEAR16", speakingRate: $rate, pitch: 0, sampleRateHertz: 48000}})
+  $r = http_post("https://texttospeech.googleapis.com/v1/text:synthesize", $req,
+    {"Authorization": "Bearer " .. $token, "Content-Type": "application/json"}, {timeout: 60})
+  if $r.status != 200 then raise("TTS_API", "HTTP " .. to_string($r.status) .. ": " .. take(to_string($r.body), 300)) end
+  $b = base64_decode(json_parse($r.body).audioContent)
+  write_file($cpath, $b)
+  write_file($out, $b)
+  return wav_s($out)
+end
+
+-- Every voice part of a line: [{who, offset_s, gain_db}]
+fn parts($l)
+  $ps = [{who: $l.who, offset_s: 0, gain_db: 0}]
+  $i = 1
+  for $w in ($l.with ?? [])
+    push($ps, {who: $w, offset_s: 0.015 * $i, gain_db: -4})
+    $i = $i + 1
+  end
+  for $w in ($l.echo ?? [])
+    push($ps, {who: $w, offset_s: $BEAT / 2 + 0.02 * ($i - 1), gain_db: -8})
+    $i = $i + 1
+  end
+  return $ps
+end
+
+fn slug($s)
+  return re_replace(lower($s), "[^a-z0-9]+", "-")
+end
+
+if $stage == "all" or $stage == "voices" then
+  mkdir($run .. "/tts")
+  mkdir($run .. "/tts-cache")
+  $voiced = {}
+  $n = 0
+  for $s in $song.sections
+    $li = 0
+    for $l in $s.lines
+      if $l.sfx == nil then
+        for $p in parts($l)
+          $c = $cast[$p.who]
+          if $c == nil then raise("CAST", $s.name .. ": no voice for " .. $p.who) end
+          $rate = to_number(to_string($l.rate ?? $c.rate))
+          $file = slug($s.name) .. "-" .. to_string($li) .. "-" .. lower($p.who) .. ".wav"
+          $voiced[$file] = synth($l.text, $file, $c.voice, $rate)
+          $n = $n + 1
+        end
+      end
+      $li = $li + 1
+    end
+  end
+  write_file($run .. "/voices.json", json_encode($voiced, true))
+  print("voices: " .. to_string($n) .. " parts -> " .. $run .. "/tts")
+end
+
+-- ---------------------------------------------------------------- music
+-- Chords: pad tones (one octave above these), bass root, and Grubby's tune
+-- (four notes a bar at beats 0, 0.5, 2, 3: the "Hi! Hi!" pair, then down).
+$CHORDS = {
+  C: {tones: [130.81, 164.81, 196.0], bass: 65.41, tune: [783.99, 783.99, 659.26, 523.25]},
+  G: {tones: [98.0, 123.47, 146.83], bass: 49.0, tune: [587.33, 587.33, 493.88, 392.0]},
+  Am: {tones: [110.0, 130.81, 164.81], bass: 55.0, tune: [659.26, 659.26, 523.25, 440.0]},
+  F: {tones: [87.31, 110.0, 130.81], bass: 43.65, tune: [523.25, 523.25, 440.0, 349.23]}
+}
+$TUNE_AT = [0, 0.5, 2, 3]
+
+-- Which loops each style plays, and their level (dB) under the voices.
+$STYLES = {
+  drone: [["drone", -4]],
+  hook: [["drums-full", -6], ["bass-chorus", -8], ["pad-warm", -10], ["glock", -6]],
+  verse: [["drums-verse", -7], ["bass-verse", -8]],
+  pre: [["drums-pre", -7], ["bass-pre", -8], ["pad-warm", -10]],
+  chorus: [["drums-full", -7], ["bass-chorus", -9], ["pad-warm", -11], ["glock", -9]],
+  bridge: [["drums-half", -8], ["pad-warm", -13], ["drone", -10]],
+  breakdown: [["drone", -8], ["ticks", -10], ["pad-cold", -10]],
+  cold: [["drums-half", -10], ["bass-cold", -9], ["pad-cold", -9], ["bell", -7]],
+  outro: [["pad-cold", -10], ["drone", -10]]
+}
+-- loops that change with the chord
+$PER_CHORD = ["bass-chorus", "bass-verse", "bass-pre", "bass-cold", "pad-warm", "pad-cold", "glock", "bell"]
+
+$B = []
+$seed = 1
+fn noise()
+  global $seed
+  $seed = ($seed * 16807) % 2147483647
+  return $seed / 2147483647 * 2 - 1
+end
+fn bar_buffer()
+  global $B
+  $B = []
+  for $i in range(0, round($BAR * $SR) - 1)
+    push($B, 0.0)
+  end
+end
+-- add f(t) for dur seconds starting at at seconds (clipped to the bar)
+fn add($at, $dur, $f)
+  global $B
+  $i0 = round($at * $SR)
+  $i1 = min(len($B), round(($at + $dur) * $SR)) - 1
+  if $i1 < $i0 then return nil end
+  for $i in range($i0, $i1)
+    $B[$i] = $B[$i] + $f(($i - $i0) / $SR)
+  end
+end
+
+fn kick($at)
+  add($at, 0.45, fn($t) = 0.9 * sin($PI2 * (45 * $t + 75 * (1 - exp(-30 * $t)) / 30)) * exp(-9 * $t))
+end
+fn snare($at, $g)
+  add($at, 0.3, fn($t) = $g * (0.45 * noise() * exp(-16 * $t) + 0.25 * sin($PI2 * 185 * $t) * exp(-22 * $t)))
+end
+fn hat($at, $g)
+  add($at, 0.07, fn($t) = $g * 0.2 * noise() * exp(-55 * $t))
+end
+fn bass($at, $dur, $f, $g)
+  add($at, $dur, fn($t) = $g * 0.32 * (sin($PI2 * $f * $t) + 0.35 * sin($PI2 * 2 * $f * $t) + 0.12 * sin($PI2 * 3 * $f * $t)) * min(1, $t / 0.005) * min(1, ($dur - $t) / 0.02) * exp(-3.5 * $t))
+end
+fn glock($at, $f)
+  add($at, 0.9, fn($t) = 0.22 * (sin($PI2 * $f * $t) + 0.25 * sin($PI2 * 2.76 * $f * $t) * exp(-12 * $t)) * min(1, $t / 0.002) * exp(-5 * $t))
+end
+fn bell($at, $f)
+  add($at, 1.25, fn($t) = 0.18 * sin($PI2 * $f * $t) * min(1, $t / 0.06) * min(1, (1.25 - $t) / 0.05) * exp(-1.6 * $t) * (0.8 + 0.2 * sin($PI2 * 5 * $t)))
+end
+fn pad($tones, $kind)
+  $d = $BAR
+  for $f0 in $tones
+    $f = $f0 * 2
+    if $kind == "warm" then
+      add(0, $d, fn($t) = 0.045 * (sin($PI2 * $f * $t) + 0.3 * sin($PI2 * 2 * $f * $t)) * min(1, $t / 0.25) * min(1, ($d - $t) / 0.25) * (0.85 + 0.15 * sin($PI2 * 0.4 * $t)))
+    else
+      add(0, $d, fn($t) = 0.04 * (sin($PI2 * $f * $t) + sin($PI2 * $f * 1.007 * $t)) * min(1, $t / 0.6) * min(1, ($d - $t) / 0.3))
+    end
+  end
+end
+
+-- Render one loop into $B. name: a $STYLES loop; chord: a $CHORDS key (or nil).
+fn render_loop($name, $chord)
+  global $seed
+  $seed = 4242 + len($name) * 977
+  bar_buffer()
+  $c = if $chord != nil then $CHORDS[$chord] else nil end
+  if $name == "drums-full" then
+    for $b in [0, 2, 2.5]
+      kick($b * $BEAT)
+    end
+    for $b in [1, 3]
+      snare($b * $BEAT, 1)
+    end
+    for $i in range(0, 7)
+      hat($i * $BEAT / 2, if $i % 2 == 1 then 1 else 0.6 end)
+    end
+  elif $name == "drums-verse" then
+    for $b in [0, 1.5, 2]
+      kick($b * $BEAT)
+    end
+    for $b in [1, 3]
+      snare($b * $BEAT, 0.6)
+    end
+    for $i in range(0, 3)
+      hat($i * $BEAT, 0.7)
+    end
+  elif $name == "drums-pre" then
+    for $i in range(0, 3)
+      kick($i * $BEAT)
+    end
+    snare(3 * $BEAT, 0.8)
+    for $i in range(0, 15)
+      hat($i * $BEAT / 4, 0.3 + 0.7 * $i / 15)
+    end
+  elif $name == "drums-half" then
+    kick(0)
+    snare(2 * $BEAT, 0.5)
+  elif $name == "ticks" then
+    for $i in range(0, 3)
+      hat($i * $BEAT, 0.8)
+    end
+  elif $name == "drone" then
+    -- 56/84/112 Hz: whole cycles per 2.5 s bar, so bars join without a click
+    add(0, $BAR, fn($t) = 0.07 * (sin($PI2 * 56 * $t) + 0.6 * sin($PI2 * 84 * $t) + 0.3 * sin($PI2 * 112 * $t)))
+  elif $name == "bass-chorus" then
+    for $i in range(0, 7)
+      bass($i * $BEAT / 2, $BEAT * 0.45, $c.bass, if $i % 2 == 0 then 1 else 0.7 end)
+    end
+  elif $name == "bass-verse" then
+    bass(0, $BEAT * 1.2, $c.bass, 1)
+    bass(1.5 * $BEAT, $BEAT * 0.45, $c.bass, 0.8)
+    bass(2 * $BEAT, $BEAT * 1.5, $c.bass, 0.9)
+  elif $name == "bass-pre" then
+    for $i in range(0, 3)
+      bass($i * $BEAT, $BEAT * 0.9, $c.bass, 1)
+    end
+  elif $name == "bass-cold" then
+    add(0, $BAR, fn($t) = 0.3 * sin($PI2 * $c.bass * $t) * min(1, $t / 0.3) * min(1, ($BAR - $t) / 0.3))
+  elif $name == "pad-warm" then
+    pad($c.tones, "warm")
+  elif $name == "pad-cold" then
+    pad($c.tones, "cold")
+  elif $name == "glock" then
+    for $k in range(0, 3)
+      glock($TUNE_AT[$k] * $BEAT, $c.tune[$k])
+    end
+  elif $name == "bell" then
+    for $k in range(0, 3)
+      bell($TUNE_AT[$k] * $BEAT, $c.tune[$k])
+    end
+  else
+    raise("LOOP", "unknown loop " .. $name)
+  end
+end
+
+fn le32($b, $n)
+  buffer_push($b, $n % 256, floor($n / 256) % 256, floor($n / 65536) % 256, floor($n / 16777216) % 256)
+end
+fn le16($b, $n)
+  buffer_push($b, $n % 256, floor($n / 256) % 256)
+end
+-- $B -> 16-bit mono WAV; a loop over 0.89 is scaled down, never clipped
+fn write_bar($path)
+  $peak = 0
+  for $v in $B
+    if abs($v) > $peak then $peak = abs($v) end
+  end
+  $k = if $peak > 0.89 then 0.89 / $peak else 1 end
+  $n = len($B)
+  $b = buffer()
+  buffer_push($b, "RIFF")
+  le32($b, 36 + $n * 2)
+  buffer_push($b, "WAVEfmt ")
+  le32($b, 16)
+  le16($b, 1)
+  le16($b, 1)
+  le32($b, $SR)
+  le32($b, $SR * 2)
+  le16($b, 2)
+  le16($b, 16)
+  buffer_push($b, "data")
+  le32($b, $n * 2)
+  for $v in $B
+    $x = round($v * $k * 32767)
+    if $x < 0 then $x = $x + 65536 end
+    buffer_push($b, $x % 256, floor($x / 256))
+  end
+  write_file($path, freeze($b))
+end
+
+fn loop_file($name, $chord)
+  return "loops/" .. $name .. (if $chord != nil and contains($PER_CHORD, $name) then "-" .. $chord else "" end) .. ".wav"
+end
+
+if $stage == "all" or $stage == "music" then
+  mkdir($run .. "/loops")
+  $done = {}
+  for $s in $song.sections
+    for $ch in $s.chords
+      for $ly in $STYLES[$s.style]
+        $f = loop_file($ly[0], $ch)
+        if $done[$f] == nil then
+          render_loop($ly[0], if contains($PER_CHORD, $ly[0]) then $ch else nil end)
+          write_bar($run .. "/" .. $f)
+          $done[$f] = true
+        end
+      end
+    end
+  end
+  -- stings (a bar of the tune under a line)
+  for $s in $song.sections
+    for $l in $s.lines
+      if $l.sting != nil then
+        $f = loop_file("glock", $l.sting)
+        if $done[$f] == nil then
+          render_loop("glock", $l.sting)
+          write_bar($run .. "/" .. $f)
+          $done[$f] = true
+        end
+      end
+    end
+  end
+  print("music: " .. to_string(len(keys($done))) .. " loops -> " .. $run .. "/loops")
+  run_argv_must([$mix, $here .. "/../ep1/sound.mix", "cues", $run .. "/audio"], {timeout: 900})
+end
+
+-- ---------------------------------------------------------------- timeline
+fn src($path, $at, $to, $gain, $fin, $fout)
+  return {path: $path, at_s: $at, from_s: 0, to_s: $to, gain_db: $gain, fade_in_s: $fin, fade_out_s: $fout}
+end
+
+if $stage == "all" or $stage == "timeline" then
+  $voiced = json_parse(read_file($run .. "/voices.json"))
+  $sources = []
+  $marks = []
+  $at = 0
+  $cut = nil
+  $end = 0
+  for $s in $song.sections
+    $start = $at
+    $cur = $start
+    $li = 0
+    for $l in $s.lines
+      $len = 0
+      if $l.sfx != nil then
+        $f = "audio/" .. $l.sfx .. ".wav"
+        $d = wav_s($run .. "/" .. $f)
+        push($sources, src($f, $cur, $d, -6, 0, 0))
+        if $l.cut == true then $cut = $cur end
+        $len = $l.hold_s ?? $d
+        $end = max($end, $cur + $d)
+      else
+        for $p in parts($l)
+          $file = slug($s.name) .. "-" .. to_string($li) .. "-" .. lower($p.who) .. ".wav"
+          $d = $voiced[$file]
+          if $d == nil then raise("VOICE", $file .. " not voiced: run --stage voices") end
+          push($sources, src("tts/" .. $file, $cur + $p.offset_s, $d, ($l.gain_db ?? 0) + $p.gain_db, 0, 0))
+          $len = max($len, $p.offset_s + $d)
+          $end = max($end, $cur + $p.offset_s + $d)
+        end
+        if $l.sting != nil then
+          push($sources, src(loop_file("glock", $l.sting), $cur, $BAR, -6, 0, 0.3))
+          $end = max($end, $cur + $BAR)
+        end
+      end
+      $cur = $cur + ceil(($len + 0.12) / $HALF) * $HALF + ($l.rest_beats ?? 0) * $BEAT
+      $li = $li + 1
+    end
+    $nch = len($s.chords)
+    $bars = max($s.min_bars, ceil(($cur - $start) / $BAR - 0.0001))
+    $bars = ceil($bars / $nch) * $nch
+    for $b in range(0, $bars - 1)
+      $bt = $start + $b * $BAR
+      if $cut != nil and $bt >= $cut then break end
+      $ch = $s.chords[$b % $nch]
+      for $ly in $STYLES[$s.style]
+        $to = $BAR
+        $fo = 0
+        if $cut != nil and $cut < $bt + $BAR then
+          $to = $cut - $bt
+          $fo = min(0.02, $to / 2)
+        end
+        push($sources, src(loop_file($ly[0], $ch), $bt, $to, $ly[1], 0, $fo))
+      end
+    end
+    push($marks, {section: $s.name, at_s: $start, bars: $bars})
+    $at = if $cut != nil then max($cur, $cut) else $start + $bars * $BAR end
+    $end = max($end, $at)
+  end
+  $dur = $end + 0.5
+  $t = {version: 1, sample_rate: 48000, channels: 2, duration_s: $dur, master: {integrated_lufs: $song.master.integrated_lufs,
+    true_peak_dbtp: $song.master.true_peak_dbtp, accept_ceiling_limited: true}, sources: $sources}
+  write_file($run .. "/timeline.json", json_encode($t, true))
+  write_file($run .. "/sections.json", json_encode($marks, true))
+  for $m in $marks
+    print(fmt("  %6.1f s  %-13s %d bars", $m.at_s, $m.section, $m.bars))
+  end
+  print(fmt("timeline: %.1f s, %d sources -> %s/timeline.json", $dur, len($sources), $run))
+end
+
+-- ---------------------------------------------------------------- av
+if $stage == "av" or ($stage == "all" and is_file("/opt/mix/bin/av")) then
+  for $f in [$run .. "/song.opus", $run .. "/song.wav"]
+    if is_file($f) then remove($f) end   -- av refuses to overwrite
+  end
+  $r = run_argv(["/opt/mix/bin/av", "audio", $run .. "/timeline.json", "--out", $run .. "/song.opus", "--wav", $run .. "/song.wav"], {timeout: 1800, stderr: "stdout"})
+  print($r.stdout)
+  if $r.exit_code != 0 then raise("AV", "av audio exit " .. to_string($r.exit_code)) end
+  print(trim(run_argv(["/opt/mix/bin/av", "probe", $run .. "/song.opus"]).stdout))
+end

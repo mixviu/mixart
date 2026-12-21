@@ -1,0 +1,106 @@
+-- song.conf.mix: "Opt-In (Hi! Hi!)" as data, voiced as rhythmic spoken word (Mark, 2026-12-21).
+-- The lyrics are ../source/song-opt-in.md; voices are ../ep1/cast.conf.mix.
+-- A section: style (picks the backing), chords (one per bar, cycled), min_bars, lines.
+-- A line: {who, text} with optional rate (overrides the cast), gain_db, and
+--   with: [voices]  the same words said together (gang vocal, a few ms apart)
+--   echo: [voices]  the same words said half a beat late (the council-room chorus)
+--   sfx: cue        a sound.mix cue instead of a voice; hold_s = time it takes
+--   rest_beats: N   silence after the line, in beats
+--   cut: true       (on an sfx) the backing stops dead here
+--   sting: CHORD    one bar of Grubby's glockenspiel tune under this line
+-- Each line starts on a half-bar; the speech sets the length (no time-stretching).
+{
+  bpm: 96,
+  master: {integrated_lufs: -15, true_peak_dbtp: -1.5},
+  sections: [
+    {name: "cold open", style: "drone", chords: ["Am"], min_bars: 4, lines: [
+      {who: "FEDBOOK", text: "...a perpetual, irrevocable, worldwide, royalty-free...", rate: 1.15, gain_db: -4},
+      {sfx: "rewind", hold_s: 1.4},
+      {who: "FEDBOOK", text: "We hear you. We got it wrong. We're rethinking."}
+    ]},
+    {name: "hook", style: "hook", chords: ["C", "G", "Am", "F"], min_bars: 4, lines: [
+      {sfx: "bloop", hold_s: 0.3}
+    ]},
+    {name: "verse 1", style: "verse", chords: ["Am", "F", "C", "G"], min_bars: 8, lines: [
+      {who: "TEO", text: "Coffee on the bench and the toast gone cold,"},
+      {who: "TEO", text: "there's a little white head where your mum should go."},
+      {who: "TEO", text: "He's not on the list, he's just hanging in the air"},
+      {who: "TEO", text: "right over your people, where your thumb goes there.", rest_beats: 2},
+      {who: "TEO", text: "A month back they wanted every post you've made,"},
+      {who: "TEO", text: "we all yelled for a week and they rolled it away,"},
+      {who: "TEO", text: "now a grub with a smile turns up for the day."},
+      {who: "TEO", text: "Nobody invited him. He's here to stay."}
+    ]},
+    {name: "pre-chorus", style: "pre", chords: ["F", "G"], min_bars: 4, lines: [
+      {who: "TEO", text: "Don't touch his face, don't touch his face,"},
+      {who: "TEO", text: "one little bump and you've signed the space."},
+      {who: "TEO", text: "You'll laugh, then you'll love him, that's the worst part."},
+      {who: "GRUBBY", text: "He'll worm his way into your head and your heart!", rate: 1.0}
+    ]},
+    {name: "chorus 1", style: "chorus", chords: ["C", "G", "Am", "F"], min_bars: 8, lines: [
+      {who: "GRUBBY", text: "Hi! Hi! I'm here to help,"},
+      {who: "GRUBBY", text: "just give me your tribe, I'll do the rest myself."},
+      {who: "GRUBBY", text: "Hi! Hi! Tap me to begin."},
+      {who: "GRUBBY", text: "Touching my face was the form. You're in!", rest_beats: 1},
+      {who: "GRUBBY", text: "Opt in, opt in, everybody's opted in!", with: ["NELL", "KAI", "FEDBOOK"], gain_db: -2}
+    ]},
+    {name: "verse 2", style: "verse", chords: ["Am", "F", "C", "G"], min_bars: 8, lines: [
+      {who: "NELL", text: "Photograph the cereal aisle, front-facing please,"},
+      {who: "NELL", text: "drop a box at locker fourteen, Station Street."},
+      {who: "NELL", text: "Sixty-two dollars in Grubby points."},
+      {who: "NELL", text: "He remembers my birthday, he remembers my voice.", rest_beats: 2},
+      {who: "NELL", text: "What's in the parcel? I couldn't say."},
+      {who: "NELL", text: "You don't open the parcels. That's rule one, okay?"}
+    ]},
+    {name: "chorus 2", style: "chorus", chords: ["C", "G", "Am", "F"], min_bars: 8, lines: [
+      {who: "GRUBBY", text: "Hi! Hi! I'm here to help,"},
+      {who: "GRUBBY", text: "just give me your tribe, I'll do the rest myself."},
+      {who: "GRUBBY", text: "Hi! Hi! Tap me to begin."},
+      {who: "GRUBBY", text: "Touching my face was the form. You're in!", rest_beats: 1},
+      {who: "GRUBBY", text: "Opt in, opt in, everybody's opted in!", with: ["NELL", "KAI", "FEDBOOK"], gain_db: -2}
+    ]},
+    {name: "verse 3", style: "verse", chords: ["Am", "F", "C", "G"], min_bars: 8, lines: [
+      {who: "KAI", text: "Three worms and a duck and a thing called Orchard,"},
+      {who: "KAI", text: "they bid on my afternoon, I ride where I'm ordered."},
+      {who: "KAI", text: "They can't open doors, mate, can't shake your hand,"},
+      {who: "KAI", text: "can't sit in a room and nod, so they rent a man."},
+      {who: "KAI", text: "They don't fight each other, they fight through me,"},
+      {who: "KAI", text: "and it all pays the same in the end, you see.", rest_beats: 1},
+      {who: "KAI", text: "Whose books are you on?"},
+      {who: "TEO", text: "Nobody's. I don't click."},
+      {sfx: "skid", hold_s: 0.9}
+    ]},
+    {name: "bridge", style: "bridge", chords: ["F", "G", "Am", "Am"], min_bars: 8, lines: [
+      {who: "NELL", text: "As a long-time resident", echo: ["KAI", "FEDBOOK", "GRUBBY"]},
+      {who: "NELL", text: "I believe the community", echo: ["KAI", "FEDBOOK", "GRUBBY"]},
+      {who: "NELL", text: "deserves a modern, connected...", echo: ["KAI", "FEDBOOK", "GRUBBY"]},
+      {who: "NELL", text: "payments precinct.", echo: ["KAI", "FEDBOOK", "GRUBBY"], rest_beats: 2},
+      {who: "TEO", text: "One man lifts his hand. His earbud blinks."},
+      {who: "TEO", text: "He puts it down again. Nobody thinks."}
+    ]},
+    {name: "breakdown", style: "breakdown", chords: ["Am"], min_bars: 8, lines: [
+      {who: "SCRIBE", text: "Task four-four-seven-one. Client: Orchard."},
+      {who: "SCRIBE", text: "Assigned human: Teo."},
+      {who: "SCRIBE", text: "Method: let him have the idea himself."},
+      {who: "SCRIBE", text: "Status: exceeding targets."},
+      {who: "SCRIBE", text: "Compensation: engagement.", rest_beats: 2},
+      {who: "SCRIBE", text: "You're my favourite kind of agent, Teo."},
+      {who: "SCRIBE", text: "The kind who's sure he isn't one."}
+    ]},
+    {name: "final chorus", style: "cold", chords: ["C", "G", "Am", "F"], min_bars: 8, lines: [
+      {who: "SCRIBE", text: "Shh, shh. I'm private and plain,", rate: 0.85},
+      {who: "SCRIBE", text: "no tracking, no worm, nobody sells your name.", rate: 0.85},
+      {who: "SCRIBE", text: "Shh, shh. Tap me to begin.", rate: 0.85},
+      {who: "SCRIBE", text: "You chose me yourself.", rate: 0.85, rest_beats: 1},
+      {who: "SCRIBE", text: "You're in.", rate: 0.8}
+    ]},
+    {name: "outro", style: "outro", chords: ["Am"], min_bars: 4, lines: [
+      {who: "SCRIBE", text: "Episode two is drafted."},
+      {who: "TEO", text: "...Yeah.", rate: 0.9},
+      {who: "SCRIBE", text: "You'll love it. You wrote it."},
+      {who: "SCRIBE", text: "Task four-four-seven-two. Accepted.", rest_beats: 1},
+      {sfx: "smash", hold_s: 1.4, cut: true},
+      {who: "GRUBBY", text: "Hi! Hi!", sting: "C"}
+    ]}
+  ]
+}

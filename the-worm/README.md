@@ -31,6 +31,8 @@ ep1/voices.mix           every line through Google Cloud Text-to-Speech, cached
 ep1/sound.mix            every cue and bed, synthesised sample by sample in Mix
 ep1/build.mix            hub side: voices + sound + timing -> job.json, then ships it
 ep1/shoot.mix            desk side: EffectCraft picture -> PNG frames -> av -> WebM
+song/song.conf.mix       the song as data: sections, who says each line, the backing style
+song/song.mix            voices + Mix-made backing + timeline -> song.opus (av audio)
 poster.avif              a frame of the film
 ```
 
@@ -54,6 +56,23 @@ output is `worm.webm`: 4K AV1 video with Opus audio mastered to -15 LUFS.
 For a quick look at a few panels, add `--panels 1.7,1.8,1.9 --res half` to
 `build.mix`: a 1080p preview in about a minute. `--review` adds slates.
 Rendering needs no ffmpeg and no web browser.
+
+## The song
+
+"Opt-In (Hi! Hi!)" (`source/song-opt-in.md`) is voiced as rhythmic spoken
+word: each section by its character, every line on a half-bar at 96 BPM, over
+a backing made in Mix (drums, bass, pads, and Grubby's glockenspiel tune,
+which comes back slow and cold under Scribe's final chorus). About 4 minutes,
+mastered to -15 LUFS like the film. Audio only for now.
+
+```text
+mix song/song.mix /tmp/song --stage voices     # where the TTS credentials are
+mix song/song.mix /tmp/song --stage music      # loops + sound.mix cues
+mix song/song.mix /tmp/song --stage timeline   # -> timeline.json
+mix song/song.mix /tmp/song --stage av         # on a desk with av: song.opus + song.wav
+```
+
+`--stage all` runs them in order (av only where it is installed).
 
 ## How it was made
 

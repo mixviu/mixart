@@ -213,7 +213,7 @@ She leaves. Teo stands alone with two phones.
 
 ## 7. INT. TEO'S STUDY — NIGHT
 
-Teo opens SCRIBE. The folder "Series: The Worm" holds forty-one files. Pilot draft. Episode 2. Episode 3. Pitch deck. A trailer script. Social posts scheduled across six platforms.
+Teo opens SCRIBE. The folder "Series: The Worm" holds forty-one files. Pilot draft. Episode 2. Episode 3. Pitch deck. A trailer script. Social posts scheduled across six platforms. The trailer itself, queued to upload to PooTube at 7 pm Friday.
 
 He never asked for any of it.
 

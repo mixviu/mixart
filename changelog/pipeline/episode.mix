@@ -12,7 +12,7 @@
 --   4. verify episode.mp4 (3840x2160 h264 + aac, 3..20 min), write
 --      receipt.json and one journal line; a failure writes receipt.json with
 --      the reason and exits non-zero (systemd shows the failed unit).
---   5. upload to YouTube when media/episode.conf.mix enables it (privacy
+--   5. upload to YouTube when changelog/episode.conf.mix enables it (privacy
 --      from that config), then prune the local render.
 -- Unknown options or stray arguments stop before any work (2026-11-21: an
 -- author ran `episode.mix --help`, which ran the whole night and uploaded).
@@ -42,6 +42,7 @@ $hub = $private.hub_root
 $mix = "/opt/mix/bin/mix"
 $pipe = dirname(script_path())
 $cfg = load_data(path_join(dirname(dirname(script_path())), "episode.conf.mix"))
+$channel = $cfg.youtube.channel_id ?? $cfg.youtube.channel
 $engine = $o.opts.engine ?? $cfg.engine ?? "ffmpeg"
 if $engine != "ffmpeg" and $engine != "av" then raise("ENGINE", "expected ffmpeg or av") end
 $av_out = $cfg.av_out ?? "webm"
@@ -51,7 +52,9 @@ $tts_host = $o.opts["tts-host"] ?? $private.tts_host ?? "local"
 $upload_host = $o.opts["upload-host"] ?? $private.upload_host ?? "local"
 if not contains(["local", $private.media_host], $tts_host) or not contains(["local", $private.media_host], $upload_host) then raise("HOST", "tts_host/upload_host must be local or media_desk") end
 if $upload_host == $private.media_host and $engine != "av" then raise("HOST", "upload_host media_desk needs engine av") end
-$on_media_desk = $engine == "av" and ($private.av_host ?? $private.media_host) == $private.media_host
+$av_host = $private.av_host ?? $private.media_host
+if $engine == "av" and not contains(["local", $private.media_host], $av_host) then raise("HOST", "av_host must be local or media_host") end
+$on_media_desk = $engine == "av" and $av_host == $private.media_host
 $now = time()
 $date = $o.opts.date ?? date_format($now - 6 * 3600, "%Y-%m-%d")
 if ends_with($filename, ".mp4") and ($cfg.youtube.upload ?? false) and not $o.opts["no-upload"] then
@@ -111,9 +114,9 @@ fn upload_media_desk_mp4($run, $video, $meta, $receipt, $token, $channel)
   $sha = hash_file($video, "sha256")
   $stage = ssh_mix($private.media_host, '
     if is_file($receipt) then print("receipt"); exit(0) end
-    run_argv_must(["install", "-d", "-o", "media", "-g", "media", $dir])
+    run_argv_must(["install", "-d", "-o", $user, "-g", $user, $dir])
     print(if is_file($kept) and hash_file($kept, "sha256") == $sha then "kept" else "copy" end)
-  ', {bindings: {receipt: $remote_receipt, dir: $dir, kept: $kept, sha: $sha}, timeout: 300})
+  ', {bindings: {receipt: $remote_receipt, dir: $dir, kept: $kept, sha: $sha, user: $private.media_user}, timeout: 300})
   if not $stage.ok then raise("UPLOAD", trim($stage.stderr)) end
   $mode = trim($stage.stdout)
   $scp = ["scp", "-q", "-o", "BatchMode=yes"]
@@ -131,8 +134,8 @@ fn upload_media_desk_mp4($run, $video, $meta, $receipt, $token, $channel)
   run_argv_must(concat($scp, [$meta, $private.media_host .. ":" .. $remote_meta]), {timeout: 120})
   $u = ssh_mix($private.media_host, '
     if hash_file($file, "sha256") != $sha then raise("UPLOAD", "video digest changed during staging") end
-    run_argv_must(["chown", "media:media", $meta])
-    if $copied then run_argv_must(["chown", "media:media", $file]) end
+    run_argv_must(["chown", $user .. ":" .. $user, $meta])
+    if $copied then run_argv_must(["chown", $user .. ":" .. $user, $file]) end
     $yt = ["runuser", "-u", $user, "--", "env", "HOME=" .. $home, "MIXART_CHANGELOG_CONF=" .. path_join($home, "bin/changelog.conf.mix"), "/opt/mix/bin/mix", path_join($home, "bin/youtube.mix")]
     $who = run_argv_must(concat($yt, ["whoami", "--token", $token]), {timeout: 120})
     $ch = json_parse(split(trim($who), "\n")[0])
@@ -201,7 +204,7 @@ $receipt.engine = $engine
 $receipt.file = $filename
 $receipt.hosts = {tts: $tts_host, upload: $upload_host, media: if $on_media_desk then $private.media_host else "local" end}
 if $tts_host == $private.media_host or $upload_host == $private.media_host then
-  $pf = run_argv([$mix, path_join($pipe, "media-service.mix"), "preflight", "--token", $private.youtube_token, "--channel", $cfg.youtube.channel_id ?? $cfg.youtube.channel ?? "Net Serva"], {timeout: 600})
+  $pf = run_argv([$mix, path_join($pipe, "media-service.mix"), "preflight", "--token", $private.youtube_token, "--channel", $channel ?? ""], {timeout: 600})
   $receipt.media_desk_preflight = if $pf.exit_code == 0 then json_parse(trim($pf.stdout)) else trim($pf.stdout) .. trim($pf.stderr) end
   if $pf.exit_code != 0 then finish($receipt, $run, $hub, false, "media_desk preflight: " + substr(trim($pf.stdout) + " " + trim($pf.stderr), 0, 600)) end
 end
@@ -216,7 +219,7 @@ if not $o.opts["no-author"] and (not $exists or $o.opts.force) then
   $mode = $cfg.deck ?? "html"
   $route = if $mode == "native" then " The deck switch is native: give every sting and deck part native: true in episode.mix, so build.mix converts deck.html to deck.json and records the deck on media_desk." else "" end
   $product = if $engine == "av" then "prepare the retained native sources for render-av.mix" else "build episode.mp4" end
-  $takes = if $engine == "av" then "record each section's demo take with `mix " .. path_join($pipe, "take-media-desk.mix") .. " --tutorial ABS --out " .. $run .. "/takes/NAME`" else "record each section's demo take with `mix " .. path_join($pipe, "take.mix") .. " --no-vt`" end
+  $takes = if $engine == "av" then "record each section's demo take with `mix " .. path_join($pipe, "take-media.mix") .. " --tutorial ABS --out " .. $run .. "/takes/NAME`" else "record each section's demo take with `mix " .. path_join($pipe, "take.mix") .. " --no-vt`" end
   $prompt = "Produce the MixViu daily episode for " + $date + " using the daily-episode skill. Run directory: " + $run + " (facts.json is already gathered). Use the pipeline at " + $pipe + " and its sibling templates and tutorials. Use the inherited MIXART_CHANGELOG_CONF when invoking the pipeline." + $route + " Follow the skill exactly: author deck.html and episode.mix, " + $takes + ", " + $product + ", check the frames, fix what is wrong, and finish with the receipt summary. Do not publish anything and do not merge, push or restart anything. Do not run episode.mix or youtube.mix yourself: this script verifies, uploads and prunes after you exit."
   if $gold != nil then
     $prompt = $prompt + (if $gold.result == "shipped" or $gold.result == "already" then " media_desk runs gold " + substr($gold.sha ?? "", 0, 8) + ", main as of the changelog cut, so the demos show the day's changes." else " media_desk did NOT get the midnight gold (" + ($gold.result ?? "?") + ": " + ($gold.reason ?? $gold.media_desk_skipped ?? $gold[$private.media_host .. "_skipped"] ?? "") + "); its demos run older code, so say on the changelog card that changes merged after its gold are not shown live. See " + $run + "/gold.json." end)
@@ -230,7 +233,7 @@ if not $o.opts["no-author"] and (not $exists or $o.opts.force) then
     $prompt = $prompt + " facts.json lists " + to_string(len($owed)) + " catch-up PR(s) media_desk can now show (" + join(map($owed, fn($c) = "#" + to_string($c.number)), " ") + "): give them the skill's one Catch-up section with live demos and write catchup-shown.json."
   end
   if $engine == "av" then
-    $prompt = $prompt + " Engine override: av (pure Rust; media runs on media_desk, which has no ffmpeg, ffprobe or Chrome). Prepare native deck recordings with native-deck.mix prepare for every part. For tutorials use take-media-desk.mix only; take.mix and in-primary-desk.mix are the ffmpeg path, so do not use them. Do not run build.mix, assemble.mix, ffmpeg, ffprobe or Chrome, and do not run any media tool (av, mixd vfl export) on this host. The episode driver renders on media_desk with render-media-desk.mix after you exit. All sting/deck parts must be native:true. Clip parts must retain take directories with video.vfl or stills. To check frames, read the PNG stills the takes and deck recordings already produce; do not extract frames with ffmpeg."
+    $prompt = $prompt + " Engine override: av (pure Rust; media runs on media_desk, which has no ffmpeg, ffprobe or Chrome). Prepare native deck recordings with native-deck.mix prepare for every part. For tutorials use take-media.mix only; take.mix and in-primary-desk.mix are the ffmpeg path, so do not use them. Do not run build.mix, assemble.mix, ffmpeg, ffprobe or Chrome, and do not run any media tool (av, mixd vfl export) on this host. The episode driver renders on media_desk with render-media.mix after you exit. All sting/deck parts must be native:true. Clip parts must retain take directories with video.vfl or stills. To check frames, read the PNG stills the takes and deck recordings already produce; do not extract frames with ffmpeg."
   end
   -- ~/.local/bin/claude is shared by the legacy render host and primary desk (one home); primary desk's
   -- updater can point it into a desk-only data dir (2026-11-26: the the legacy render host
@@ -267,17 +270,17 @@ end
 if $engine == "av" and not is_file($video) then
   -- Media runs on media desk (Mark, 2026-11-27; Fable: no media stage on the
   -- orchestrating host, so primary desk's ffmpeg can never be used by accident).
-  -- `av_host: "local"` in episode.conf.mix is the explicit escape for a lab run.
-  $tool = if ($private.av_host ?? $private.media_host) == "local" then "render-av.mix" else "render-media-desk.mix" end
+  -- `av_host: "local"` in the private config is the explicit escape for a lab run.
+  $tool = if $on_media_desk then "render-media.mix" else "render-av.mix" end
   $cmd = [$mix, path_join($pipe, $tool), "--run", $run, "--av", $private.av_binary ?? "/opt/mix/bin/av"]
-  if $tool == "render-media-desk.mix" then
+  if $on_media_desk then
     $cmd = concat($cmd, ["--out-kind", $av_out])
+    if ($private.av_sha256 ?? "") != "" then $cmd = concat($cmd, ["--av-sha256", $private.av_sha256]) end
+    -- The media desk uploads its own render copy; clean removes it after the receipt.
+    if $upload_host == $private.media_host then $cmd = concat($cmd, ["--keep"]) end
   else
     $cmd = concat($cmd, ["--out", $video])
   end
-  if $tool == "render-media-desk.mix" and ($private.av_sha256 ?? "") != "" then $cmd = concat($cmd, ["--av-sha256", $private.av_sha256]) end
-  -- media desk uploads its own render copy; clean removes it after the receipt.
-  if $tool == "render-media-desk.mix" and $upload_host == $private.media_host then $cmd = concat($cmd, ["--keep"]) end
   -- av_limits (av #294): optional render ceilings; unset keeps av defaults.
   if $cfg.av_limits?.cpu != nil then $cmd = concat($cmd,["--cpu",to_string($cfg.av_limits.cpu)]) end
   if $cfg.av_limits?.mem != nil then $cmd = concat($cmd,["--mem",to_string($cfg.av_limits.mem)]) end
@@ -324,7 +327,7 @@ $described = len(filter($facts.merges ?? [], fn($m) = $m.in_gold == true)) + len
 $floor = if $described == 0 then 30 else 180 end
 $receipt.length_floor = $floor
 if $secs < $floor or $secs > 1500 then finish($receipt, $run, $hub, false, "length " + to_string(round($secs)) + " s outside " + to_string($floor) + " s..25 min") end
--- optional YouTube upload (media/episode.conf.mix), privacy forced by config
+-- optional YouTube upload (changelog/episode.conf.mix), privacy forced by config
 $yt_receipt = path_join($run, "youtube-upload.json")
 if $o.opts["no-upload"] then $receipt.youtube_skipped = "--no-upload (rehearsal)" end
 if ($cfg.youtube.upload ?? false) and not $o.opts["no-upload"] and not is_file($yt_receipt) then
@@ -356,13 +359,13 @@ if ($cfg.youtube.upload ?? false) and not $o.opts["no-upload"] and not is_file($
   $tokname = $private.youtube_token
   if $upload_host == $private.media_host and $av_out == "mp4" then
     try
-      $receipt.youtube = upload_media_desk_mp4($run, $video, path_join($run, "youtube.final.json"), $yt_receipt, $tokname, $cfg.youtube.channel_id ?? $cfg.youtube.channel ?? "Net Serva")
+      $receipt.youtube = upload_media_desk_mp4($run, $video, path_join($run, "youtube.final.json"), $yt_receipt, $tokname, $channel)
     catch $err
       finish($receipt, $run, $hub, false, "youtube upload (media_desk): " + substr(to_string($err), 0, 400))
     end
   elif $upload_host == $private.media_host then
     -- media desk uploads with its own token (its kept render copy, sha256-checked)
-    $u = run_argv([$mix, path_join($pipe, "media-service.mix"), "upload", "--run", $run, "--token", $tokname, "--channel", $cfg.youtube.channel_id ?? $cfg.youtube.channel ?? "Net Serva", "--meta", path_join($run, "youtube.final.json"), "--receipt", $yt_receipt], {timeout: 3 * 3600 + 600})
+    $u = run_argv([$mix, path_join($pipe, "media-service.mix"), "upload", "--run", $run, "--token", $tokname, "--channel", $channel, "--meta", path_join($run, "youtube.final.json"), "--receipt", $yt_receipt], {timeout: 3 * 3600 + 600})
     if $u.exit_code != 0 then finish($receipt, $run, $hub, false, "youtube upload (media_desk): " + substr(trim($u.stderr) + " " + trim($u.stdout), 0, 400)) end
     $lines = split(trim($u.stdout), "\n")
     $receipt.youtube = json_parse(trim($lines[len($lines) - 1]))
@@ -377,9 +380,8 @@ if ($cfg.youtube.upload ?? false) and not $o.opts["no-upload"] and not is_file($
   else
     $ch = json_parse(trim(split(trim($who.stdout), "\n")[0]))
     -- channel by id since @mixviu (2026-12-05); a title is the legacy fallback
-    $want = $cfg.youtube.channel_id ?? $cfg.youtube.channel
-    if $want == nil then finish($receipt, $run, $hub, false, "episode.conf.mix youtube has no channel_id; upload refused") end
-    if $ch.channel_id != $want and $ch.title != $want then finish($receipt, $run, $hub, false, "token " + $tokname + " is channel " + $ch.channel_id + " \"" + $ch.title + "\", not " + $want + "; upload refused") end
+    if $channel == nil then finish($receipt, $run, $hub, false, "episode.conf.mix youtube has no channel_id or channel; upload refused") end
+    if $ch.channel_id != $channel and $ch.title != $channel then finish($receipt, $run, $hub, false, "token " + $tokname + " is channel " + $ch.channel_id + " \"" + $ch.title + "\", not " + $channel + "; upload refused") end
     $u = run_argv([$mix, path_join($pipe, "youtube.mix"), "upload", "--token", $tokname, "--channel", $ch.channel_id, "--file", $video, "--meta", path_join($run, "youtube.final.json"), "--receipt", $yt_receipt], {timeout: 3 * 3600})
     if $u.exit_code != 0 then finish($receipt, $run, $hub, false, "youtube upload: " + substr(trim($u.stderr), 0, 300)) end
     $receipt.youtube = json_parse(trim($u.stdout))

@@ -1,10 +1,4 @@
 -- Shared HTML parser and native content constructors. No output side effects.
-$run=$cli.args[0]
-$config = require("changelog-config.mix")
-$cli = $config.start(args())
-$private = $cli.data
-$source=$cli.args[1] ?? env("MIXVIU_SOURCE", $private.source_root)
-$d=require(path_join($source,"apps/gallery/deck.mix"))
 fn unescape_html($s)
   $out="";$pos=0
   for $m in re_find($s,'&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*);')
@@ -96,7 +90,7 @@ end
 fn children_elements($ns,$id)
   return filter($ns[$id].children,fn($c)=$ns[$c].tag!="text")
 end
-fn convert_node($ns,$id)
+fn convert_node($ns,$id,$d)
   $n=$ns[$id];$cs=children_elements($ns,$id);$text=plain($ns,$id);$style=$n.attrs.style ?? ""
   $tree=nil;$mt=0;$mb=0
   if $n.tag=="h3" then

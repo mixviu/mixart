@@ -93,6 +93,9 @@ if $cmd == "stage" then
   print("staged TTS and uploader in " .. $HOST .. ":" .. $BIN)
 
 elif $cmd == "preflight" then
+  $youtube = load_data(path_join(dirname($here), "episode.conf.mix")).youtube ?? {}
+  $want = $o.opts.channel ?? $youtube.channel_id ?? $youtube.channel
+  if trim($want ?? "") == "" then raise("CHANNEL", "pass --channel or set youtube.channel_id or youtube.channel in episode.conf.mix") end
   stage()
   $min = to_number($o.opts["min-free-gb"] ?? "8")
   $token = $o.opts.token ?? $private.youtube_token
@@ -114,7 +117,6 @@ elif $cmd == "preflight" then
   -- YouTube: the token's channel
   $who = as_user([path_join($BIN, "youtube.mix"), "whoami", "--token", $token], 120)
   $ch = if $who.rc == 0 then json_parse(trim(split(trim($who.out), "\n")[0])) else nil end
-  $want = $o.opts.channel ?? "Net Serva"
   $res.checks.youtube = {ok: $ch != nil and ($ch.channel_id == $want or $ch.title == $want), channel: $ch?.title, want: $want, err: if $who.rc == 0 then nil else substr(trim($who.err), 0, 300) end}
   -- upload endpoint answers (401 without a token is the expected reply)
   $up = remote("$r = http_get(\"https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable\", {}, {timeout: 20}); print($r.status)", {}, 60)
@@ -167,7 +169,7 @@ elif $cmd == "upload" then
     print(json_encode($r))
     exit(0)
   end
-  remote("run_argv_must([\"rm\", \"-rf\", $u]); run_argv_must([\"install\", \"-d\", \"-o\", $user, \"-g\", $user, $u])", {u: $up}, 60)
+  remote("run_argv_must([\"rm\", \"-rf\", $u]); run_argv_must([\"install\", \"-d\", \"-o\", $user, \"-g\", $user, $u])", {u: $up, user: $private.media_user}, 60)
   $have = remote("print(if is_file($k) then hash_file($k, \"sha256\") else \"\" end)", {k: $kept}, 300)
   $file = $kept
   if $have != $sha then
@@ -176,7 +178,7 @@ elif $cmd == "upload" then
     $file = $up .. "/episode.webm"
   end
   scp_to([$o.opts.meta], $up .. "/youtube.final.json")
-  remote("run_argv_must([\"chown\", \"-R\", \"media:media\", $u])", {u: $up}, 60)
+  remote("run_argv_must([\"chown\", \"-R\", $user .. \":\" .. $user, $u])", {u: $up, user: $private.media_user}, 60)
   $who = as_user([path_join($BIN, "youtube.mix"), "whoami", "--token", $o.opts.token], 120)
   if $who.rc != 0 then
     eprint(trim($who.err))

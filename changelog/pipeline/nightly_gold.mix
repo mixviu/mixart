@@ -126,10 +126,7 @@ fn ship_media_desk($ctx)
   $holds_ep = $g.episode_lock_rc == 0
   -- Without the lock, media desk may be another holder's: no preflight and
   -- never a rollback under it (Astra round 2).
-  $pf = if not $holds_ep or ($d7 ?? {}).reconcile != nil then {exit_code: -1} else run_argv([$mix, path_join(dirname(script_path()), "media-service.mix"), "preflight", "--token", $private.youtube_token, "--channel", $ycfg.channel_id ?? $ycfg.channel ?? "Net Serva"], {timeout: 600}) end
-  -- channel_id first, as episode.mix does (2026-12-15): since uploads moved to
-  -- @mixviu (2026-12-05) the config has only channel_id, and the "Net Serva"
-  -- fallback failed the preflight and rolled back every media desk gold.
+  $pf = if not $holds_ep or ($d7 ?? {}).reconcile != nil then {exit_code: -1} else run_argv([$mix, path_join(dirname(script_path()), "media-service.mix"), "preflight", "--token", $private.youtube_token, "--channel", $ycfg.channel_id ?? $ycfg.channel ?? ""], {timeout: 600}) end
   $g.preflight_rc = $pf.exit_code ?? 124
   -- Keep what the preflight said, so a rollback names the failing check
   -- (2026-12-15: two rollbacks with "preflight rc 1" and no detail).

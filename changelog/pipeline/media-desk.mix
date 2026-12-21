@@ -1,9 +1,9 @@
--- media desk (staging, CT 103 on the hypervisor) access for this run. media desk's home is its
--- own dataset, so scripts and take files are copied in and out through the hypervisor.
---   mix media-desk.mix push LOCAL DESKPATH      copy a file in (owner 1002, 0644)
---   mix media-desk.mix mkdir DESKDIR            create a directory owned by 1002
---   mix media-desk.mix run DESKSCRIPT [args]    run a Mix script as the desk user
---                                          with session env 4.env (media desk's Bus)
+-- Access the configured media desk container through its hypervisor.
+-- Files and directories use the media desk's session uid from config.
+--   mix media-desk.mix push LOCAL DESKPATH      copy a file in with mode 0644
+--   mix media-desk.mix mkdir DESKDIR            create a directory
+--   mix media-desk.mix run DESKSCRIPT [args]    run as the desk user with the
+--                                            configured session environment
 --   mix media-desk.mix pull DESKDIR LOCALDIR    copy every file under DESKDIR out
 --   mix media-desk.mix rm DESKDIR               remove a /var/tmp/adv* directory
 -- Only paths under /var/tmp/adv are accepted on the desk side.
@@ -47,7 +47,7 @@ elif $cmd == "mkdir" then
   pve(["pct", "exec", $CT, "--", "install", "-d", "-o", $private.session_uid, "-g", $private.session_gid, $a[1]], 60)
   print("mkdir " .. $a[1])
 elif $cmd == "run" then
-  -- `run --serve DESKSCRIPT --name N` (take-media-desk.mix, 2026-12-07: a named
+  -- `run --serve DESKSCRIPT --name N` (take-media.mix, 2026-12-07: a named
   -- Bus citizen so osd.* accepts the take): guard the script path after it.
   if $a[1] == "--serve" then need($a[2]) else need($a[1]) end
   $argv = concat(["ssh", "-o", "BatchMode=yes", $private.hypervisor_host, "pct", "exec", $CT, "--", "systemd-run",

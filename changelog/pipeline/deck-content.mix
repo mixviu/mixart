@@ -1,10 +1,10 @@
 -- Restore HTML card content into an authored deck.v1; fail closed on drift.
--- mix deck-content.mix RUN [MIXVIU_SOURCE]; outputs deck.json/content-audit.json.
+-- mix deck-content.mix --conf FILE RUN [MIXVIU_SOURCE] [audit]
 -- Section ids associate documents only; conversion follows classes and DOM order.
-$run=$cli.args[0]
 $config = require("changelog-config.mix")
 $cli = $config.start(args())
 $private = $cli.data
+$run=$cli.args[0]
 $source=$cli.args[1] ?? env("MIXVIU_SOURCE", $private.source_root)
 $audit_only=($cli.args[2] ?? "") == "audit"
 $d=require(path_join($source,"apps/gallery/deck.mix"))
@@ -40,7 +40,7 @@ for $i=0 to len($doc.slides)-1
   for $j=0 to len($cards)-1
     $id=$cards[$j];$tree=$slide.scene[$keys[$j]];$tree.children=[];$previous=0
     for $c in $h.children_elements($ns,$id)
-      $converted=$h.convert_node($ns,$c)
+      $converted=$h.convert_node($ns,$c,$d)
       $gap=max([$previous,$converted.mt]);if $gap>0 then $tree.children=concat($tree.children,[{widget:"spacer",size:$gap}]) end
       $t=$converted.tree
       if $ns[$c].tag=="h3" then $t.color=if $h.classes($ns[$id],"before") then "#f2706b" elif $h.classes($ns[$id],"after") then "#5ad18a" else "#8d99a8" end end

@@ -1,9 +1,9 @@
 -- HTML class-pattern compiler for the nightly deck; no scene-id special cases.
--- mix deck-structure.mix RUN [MIXVIU_SOURCE] [audit]
-$run=$cli.args[0]
+-- mix deck-structure.mix --conf FILE RUN [MIXVIU_SOURCE] [audit]
 $config = require("changelog-config.mix")
 $cli = $config.start(args())
 $private = $cli.data
+$run=$cli.args[0]
 $source=$cli.args[1] ?? env("MIXVIU_SOURCE", $private.source_root)
 $audit_only=($cli.args[2] ?? "") == "audit"
 $d=require(path_join($source,"apps/gallery/deck.mix"))
@@ -44,7 +44,7 @@ fn regular_card($ns,$id,$tight,$sizes=nil)
   $tree.padding_top=if $tight then 17 else 29 end;$tree.padding_bottom=$tree.padding_top
   $previous=0
   for $c in element_children($ns,$id)
-    $converted=$h.convert_node($ns,$c)
+    $converted=$h.convert_node($ns,$c,$d)
     $t=$converted.tree
     if $ns[$c].tag=="h3" then $t.color=if $tone=="bad" then "#f2706b" elif $tone=="ok" then "#5ad18a" else "#8d99a8" end end
     -- The full-size card pattern uses plain compact bullets and a large stat.
@@ -135,7 +135,7 @@ fn layout($ns,$id,$tight,$found_step)
     if len($cs)>0 and all($cs,fn($c)=has($ns,$c,"stat") or has($ns,$c,"ok") or has($ns,$c,"bad")) then
       $stats=[]
       for $c in $cs
-        $t=$h.convert_node($ns,$c).tree
+        $t=$h.convert_node($ns,$c,$d).tree
         $t.children[0].size=45;$t.children[0].letter_spacing=-0.9;$t.children[0].bold=true
         $t.children[1].size=16.5;$t.children[1].letter_spacing=0.99
         push($stats,$t)

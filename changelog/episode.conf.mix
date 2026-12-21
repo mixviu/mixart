@@ -5,9 +5,11 @@
   av_chapters: true,
   av_limits: {cpu: 4, mem: "14G"},
   deck: "native",
+  legacy_batch_label: "batch",
   youtube: {
     upload: true,
     privacy: "public",
+    -- Use channel_id for the publishing target. A legacy setup may set channel instead.
     channel_id: "UCQnAzIaRydbPasYv38OI0KA",
     playlistId: "PLUnF1OLmQGx0"
   },

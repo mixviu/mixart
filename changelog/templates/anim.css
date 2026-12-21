@@ -1,5 +1,5 @@
 /* MixViu deck animation library. Used when a deck part is built with
-   animate: true (media/pipeline/build.mix): every frame is rendered at a
+   animate: true (changelog/pipeline/build.mix): every frame is rendered at a
    fixed time t, and deck.js seeks all animations to t, so frames are
    deterministic. An element with data-b="N" starts its animation when beat N
    starts (data-delay="0.3" adds seconds); data-anim picks the effect

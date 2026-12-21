@@ -6,7 +6,7 @@
 --           number, title, body (first 4 KB), merged_at, sha, additions,
 --           deletions, files [{path, additions, deletions}], in_gold
 --   queue   every open PR (number, title, draft, updated_at, labels)
---   queue_counts  {open, primary desk (labelled primary desk or batch, not primary desk-hold: tonight's batch), held, other}
+--   queue_counts  {open, primary_desk, held, other} using the configured batch labels
 --   gold    the newest gold receipt (sha, time) from the hub's gold state
 --   takes   tutorial takes recorded in the window under RUN/takes
 --   catchup earlier PRs owed a live demo (catchup.mix): number, from_date,
@@ -15,6 +15,7 @@
 $config = require("changelog-config.mix")
 $cli = $config.start(args())
 $private = $cli.data
+$episode = load_data(path_join(dirname(dirname(script_path())), "episode.conf.mix"))
 $o = getopt($cli.args, {run: {arg: true}, since: {arg: true}, until: {arg: true}})
 $run = $o.opts.run
 if $run == nil then
@@ -45,6 +46,7 @@ $gold = nil
 $gdir = path_join($private.hub_root, "_var/gold")
 $newest = -1
 $timed = false
+$gold_hosts = [$private.media_host, $private.staging_host, $private.primary_host, $private.secondary_host]
 for $f in glob($gdir + "/*.json")
   $j = {}
   try
@@ -53,9 +55,10 @@ for $f in glob($gdir + "/*.json")
     eprint("gather: unreadable gold receipt " .. $f)
   end
   $t = nil
-  for $k in keys($j)
+  for $k in $gold_hosts
+    if $k == nil then continue end
     $d = $j[$k]
-    if starts_with(to_string($k), "desk") and type($d) == "map" and $d.check_ok == true and type($d.time) == "string" then
+    if type($d) == "map" and $d.check_ok == true and type($d.time) == "string" then
       $e = date_parse($d.time)
       if $t == nil or $e > $t then $t = $e end
     end
@@ -100,15 +103,15 @@ end
 $merges = sort_by($merges, fn($m) = $m.epoch)
 
 -- Every open PR with its labels (2026-12-06: a 50 cap and no labels gave the
--- 5 Dec closing line a loose "thirty-six open"). queue_counts.primary desk is the
--- nightly batch rule: labelled primary desk or batch, and not primary desk-hold.
+-- 5 Dec closing line a loose "thirty-six open"). The hold label takes
+-- precedence over the current and legacy batch labels.
 $queue = map(gh_json(["pr", "list", "-R", $repo, "--state", "open", "--limit", "500", "--json", "number,title,isDraft,updatedAt,labels"]),
   fn($p) = {number: $p.number, title: $p.title, draft: $p.isDraft, updated_at: $p.updatedAt, labels: map($p.labels, fn($l) = $l.name)})
 $qc = {open: len($queue), primary_desk: 0, held: 0, other: 0}
 for $q in $queue
   if contains($q.labels, $private.hold_label) then
     $qc.held = $qc.held + 1
-  elif contains($q.labels, $private.batch_label) or contains($q.labels, "batch") then
+  elif contains($q.labels, $private.batch_label) or contains($q.labels, $episode.legacy_batch_label) then
     $qc.primary_desk = $qc.primary_desk + 1
   else
     $qc.other = $qc.other + 1

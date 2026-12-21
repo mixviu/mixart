@@ -3,20 +3,20 @@
 then audits the saved structure and card content before checking the recording
 cache. HTML and all compiler modules join the take signature.
 
-Run directly with:
+From the mixart checkout, generate a deck and audit it with:
 
 ```text
-mix media/pipeline/deck-content.mix RUN [MIXVIU_SOURCE]
-mix media/pipeline/deck-content.mix RUN MIXVIU_SOURCE audit
-mix media/pipeline/deck-structure.mix RUN [MIXVIU_SOURCE]
-mix media/pipeline/deck-structure.mix RUN MIXVIU_SOURCE audit
+mix changelog/pipeline/deck-structure.mix --conf /home/user/private/changelog.conf.mix RUN
+mix changelog/pipeline/deck-structure.mix --conf /home/user/private/changelog.conf.mix RUN MIXVIU_SOURCE audit
+mix changelog/pipeline/deck-content.mix --conf /home/user/private/changelog.conf.mix RUN MIXVIU_SOURCE audit
 ```
 
 The structure stage needs `episode.mix`, `deck.html` and its relative assets;
 no older native envelope is needed. The content-only utility still accepts an
 existing envelope. The source checkout supplies the merged #240 Mix
-constructors in `apps/gallery/deck.mix`. It defaults to `MIXVIU_SOURCE`, then
-`~/Projects/mixviu`. No evidence-directory module is loaded.
+constructors in `apps/gallery/deck.mix`. The source argument defaults to the
+`MIXVIU_SOURCE` environment variable, then `source_root` from the private
+config. Both audit commands read the generated `deck.json`.
 
 Sections associate with native slides by id; content conversion never branches
 on an id. Cards pair in document/tree order. Their paragraphs, lists, code lines
@@ -59,7 +59,7 @@ needed. No historical 22 November frames can be recovered by this change.
 Regression checks (use a fresh output directory):
 
 ```text
-mix media/pipeline/tests/check-deck.mix EPISODE MIXVIU_SOURCE OUT
+MIXART_CHANGELOG_CONF=/home/user/private/changelog.conf.mix mix changelog/pipeline/tests/check-deck.mix EPISODE MIXVIU_SOURCE OUT
 ```
 
 They reject old envelopes and changed frames, grids, headers, rails, footers

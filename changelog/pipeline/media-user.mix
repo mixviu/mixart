@@ -1,8 +1,9 @@
 -- Give media desk's pipeline credentials their own account (Fable, 2026-11-27,
--- item A): a non-login system user `media`, configured home (0700),
--- in no session or seat group, so the recorded desk session (uid 1002)
+-- item A): a configured non-login system user and home (0700).
+-- This account has no session or seat group, so the recorded desk session
+-- running with the media desk's session uid from config
 -- cannot read the TTS/YouTube secrets. The scripts it runs live in a
--- root-owned bin dir: a session-writable tts.mix run as media would leak
+-- root-owned bin dir: a session-writable tts.mix run as the media account would leak
 -- the key. Idempotent.
 --   mix media-user.mix
 $config = require("changelog-config.mix")

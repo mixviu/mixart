@@ -1,10 +1,11 @@
 # Episode deck components
 
-For native deck.v1 authoring, use `deck.skeleton.mix` and procedure section
-4.4 in `_doc/2026-11-13-daily-episode-procedure.md` (component mapping,
-build semantics, omissions and validation). Run `deck-coverage.mix RUN`
-against the native variant. `media/episode.conf.mix` chooses the authoring
-route; `html` remains the default until native recording acceptance.
+The nightly uses native deck recording by default. Author `deck.html` from
+`deck.skeleton.html` and compile it with `changelog/pipeline/deck-structure.mix`.
+See the [deck compiler instructions](../pipeline/deck-content.md) for generation
+and audit commands. `deck.skeleton.mix` shows the native `deck.v1` format.
+From the mixart checkout, run `mix changelog/templates/deck-coverage.mix RUN`
+to check PR coverage.
 
 `deck.css` + `deck.js` are copied into each run directory by `build.mix`.
 Slides are 1600×900 CSS px rendered at 2.4× (3840×2160). One `<section

@@ -1,11 +1,11 @@
 -- Render a run's native sources on media desk (Mark, 2026-11-27: the media pipeline
 -- runs on media desk; no ffmpeg there). The orchestrating host keeps the secrets
 -- (TTS, YouTube) and the run directory; media desk does the media work.
---   mix render-media-desk.mix --run DIR [--out-kind webm|mp4] [--av PATH] [--av-sha256 HEX] [--cpu N] [--mem BYTES] [--keep] [--chapters]
+--   mix render-media.mix --run DIR [--out-kind webm|mp4] [--av PATH] [--av-sha256 HEX] [--cpu N] [--mem BYTES] [--keep] [--chapters]
 --   (--chapters: render-av.mix embeds the youtube.json chapter list; needs an av with chapter support)
 -- 1. stage DIR (minus the ffmpeg outputs) to media desk at /var/tmp/adv-render-<name>
 -- 2. rebind the run's absolute paths to the staged copy
--- 3. render-av.mix there as uid 1002 in a transient unit (MemoryMax 14G):
+-- 3. render-av.mix there with the media desk's session uid from config in a transient unit (MemoryMax 14G):
 --    plan, av render, av probe, verify_probe, verify_audio
 -- 4. pull back episode.<kind> and the av/ receipts (not the part VFLs/WAVs)
 -- Exits non-zero, with the remote reason, if any stage fails. Nothing runs
@@ -14,7 +14,7 @@ $config = require("changelog-config.mix")
 $cli = $config.start(args())
 $private = $cli.data
 $o = getopt($cli.args, {run: {arg: true}, "out-kind": {arg: true}, av: {arg: true}, "av-sha256": {arg: true}, cpu: {arg: true}, mem: {arg: true}, keep: {}, chapters: {}})
-if len($o.errors) > 0 or len($o.rest) > 0 or $o.opts.run == nil then raise("USAGE", "render-media-desk.mix --run DIR [--out-kind webm|mp4] [--av PATH] [--cpu N] [--mem BYTES] [--keep] [--chapters]") end
+if len($o.errors) > 0 or len($o.rest) > 0 or $o.opts.run == nil then raise("USAGE", "render-media.mix --run DIR [--out-kind webm|mp4] [--av PATH] [--cpu N] [--mem BYTES] [--keep] [--chapters]") end
 $kind = $o.opts["out-kind"] ?? "webm"
 if not contains(["webm", "mp4"], $kind) then raise("AV_OUT", "--out-kind must be webm or mp4") end
 $filename = "episode." .. $kind
@@ -52,7 +52,7 @@ say("staging " .. to_string(len($send)) .. " entries to " .. $host .. ":" .. $de
 run_argv_must(concat(concat(["scp", "-q", "-r", "-o", "BatchMode=yes"], $send), [$host .. ":" .. $dest .. "/"]), {timeout: 3600})
 run_argv_must(["scp", "-q", "-o", "BatchMode=yes", path_join($here, "render-av.mix"), path_join($here, "av-plan.mix"), path_join($here, "changelog-config.mix"), $host .. ":" .. $pipe .. "/"], {timeout: 120})
 
--- 2. rebind absolute paths, 3. render as uid 1002
+-- 2. rebind absolute paths, 3. render with the media desk's session uid from config
 $src = "$orig = $o .. \"/\"
 $to = $d .. \"/\"
 for $f in walk($d)

@@ -2,7 +2,7 @@
 -- on media desk; Fable: takes on media desk only, never primary desk). Promoted from the
 -- 2026-11-20 Adventure's tools/take.mix, without the ffmpeg assemble step:
 -- under engine av, render-av.mix reads the take's video.vfl directly.
---   mix take-media-desk.mix --tutorial /abs/t.mix --out RUN/takes/NAME [--mode record|stills|auto]
+--   mix take-media.mix --tutorial /abs/t.mix --out RUN/takes/NAME [--mode record|stills|auto]
 -- 1. narrate.mix (on this host, or on media desk with its own key under tts_host)
 -- 2. push run.mix, the tutorial folder and narration.json into media desk
 -- 3. run.mix inside media desk's session (media-desk.mix run): the compositor records
@@ -12,7 +12,7 @@ $config = require("changelog-config.mix")
 $cli = $config.start(args())
 $private = $cli.data
 $o = getopt($cli.args, {tutorial: {arg: true}, out: {arg: true}, mode: {arg: true}})
-if len($o.errors) > 0 or len($o.rest) > 0 or $o.opts.tutorial == nil or $o.opts.out == nil then raise("USAGE", "take-media-desk.mix --tutorial /abs/t.mix --out RUN/takes/NAME [--mode record|stills|auto]") end
+if len($o.errors) > 0 or len($o.rest) > 0 or $o.opts.tutorial == nil or $o.opts.out == nil then raise("USAGE", "take-media.mix --tutorial /abs/t.mix --out RUN/takes/NAME [--mode record|stills|auto]") end
 $here = dirname(script_path())
 $mix = "/opt/mix/bin/mix"
 $tut = realpath($o.opts.tutorial)

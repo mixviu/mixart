@@ -5,19 +5,22 @@ An experimental animated story by Mark Constable and Rodrigo.
 his partner's social app discovers that the agents aren't working for people.
 People are working for the agents.
 
-[**Watch the painted pilot (720p, 5 min 47 s)**](https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-pilot-2026-12-21/the-worm-ep1-painted-pilot.webm)
+[**Watch the painted cut (720p, 5 min 51 s)**](https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-2026-12-21/the-worm-ep1-painted.webm)
 · [the 4K animatic](https://github.com/mixviu/mixart/releases/download/the-worm-ep1-2026-12-21/the-worm-ep1.webm)
 · [the story behind it](https://mixviu.ai/the-worm/)
 · [ai.txt](ai.txt) (how an AI agent can rebuild or extend it)
 
-![The Worm, Ep. 1: the painted pilot](https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-pilot-2026-12-21/poster.avif)
+![The Worm, Ep. 1: the painted cut](https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-2026-12-21/poster.avif)
 
 This first cut is a **voiced animatic**. The storyboard's 74 drawn panels are
 shot with camera moves, every character has a voice, and the sound effects and
 music beds are synthesised. It's a sketch of the film, made entirely by Mix
 scripts. Rendering it from the source takes about 35 minutes on one desk.
 
-The **painted pilot** (21 December 2026) is the same cut with 53 of the 74
+The **painted cut** (21 December 2026) adds 18 painted phone screens and
+title cards to the pilot, so every shot is painted except the two animated
+ones, and Scribe now mentions the trailer going up on PooTube (7.2, 7.5).
+The **painted pilot** (the same day) was the first cut with 53 of the 74
 panels repainted: every shot with people in it is a gouache-style painting by
 GPT-6.3 Astra, made from the storyboard and kept consistent shot to shot
 (same faces, same rooms). Phone screens, title cards and the two animated
@@ -35,7 +38,8 @@ ep1/parse.mix            storyboard -> panels.json (the shot list as data)
 ep1/cast.conf.mix        who speaks with which voice
 ep1/score.conf.mix       the cue sheet: which sound when, and the music beds
 ep1/rigs.conf.mix        motion inside a panel: keys for the storyboard's data-layer parts
-ep1/plates/              the painted pilot's 53 plates (AVIF) and PROMPTS.md, how each was made
+ep1/plates/              the 71 painted plates (AVIF), plates.conf.mix (reused plates)
+                         and PROMPTS.md, how each was made
 ep1/voices.mix           every line through Google Cloud Text-to-Speech, cached
 ep1/sound.mix            every cue and bed, synthesised sample by sample in Mix
 ep1/build.mix            hub side: voices + sound + timing -> job.json, then ships it
@@ -122,9 +126,9 @@ whole pipeline runs on MixViu.
   script: shot list, voices, synthesised sound and music beds, picture,
   rigs and encode), the clean export and animated shots, the briefs for the
   painted plates, and putting the film together.
-- **GPT-6.3 Astra (OpenAI)**: the 53 painted plates of the pilot, made with
-  Codex's built-in image tool, and the story and picture review that shaped
-  this version.
+- **GPT-6.3 Astra (OpenAI)**: all 71 painted plates, made with Codex's
+  built-in image tool (the CO.1 and CO.2 legal cards typeset with
+  ImageMagick), and the story and picture review that shaped the pilot.
 - **Google Cloud Text-to-Speech, Chirp 3 HD voices**: Teo (Algenib), Nell
   (Sulafat), Kai (Zubenelgenubi), Grubby (Laomedeia), Scribe (Schedar) and
   the Fedbook announcer (Despina).
@@ -162,4 +166,6 @@ The films are assets of the mixart releases
 [the-worm-ep1-2026-12-21](https://github.com/mixviu/mixart/releases/tag/the-worm-ep1-2026-12-21)
 (the 4K animatic) and
 [the-worm-ep1-painted-pilot-2026-12-21](https://github.com/mixviu/mixart/releases/tag/the-worm-ep1-painted-pilot-2026-12-21)
-(the 720p painted pilot); check them against each release's `SHA256SUMS`.
+(the 720p painted pilot) and
+[the-worm-ep1-painted-2026-12-21](https://github.com/mixviu/mixart/releases/tag/the-worm-ep1-painted-2026-12-21)
+(the 720p painted cut); check them against each release's `SHA256SUMS`.

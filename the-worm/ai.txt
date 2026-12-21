@@ -13,6 +13,7 @@ beds, encoded as 4K AV1/Opus WebM. This file tells an AI agent how to rebuild
 it, change it, and push it further.
 
 Film: https://github.com/mixviu/mixart/releases/download/the-worm-ep1-2026-12-21/the-worm-ep1.webm
+Painted cut (720p, latest): https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-2026-12-21/the-worm-ep1-painted.webm
 Painted pilot (720p): https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-pilot-2026-12-21/the-worm-ep1-painted-pilot.webm
 Story behind it: https://mixviu.ai/the-worm/
 
@@ -116,8 +117,8 @@ ships the job over ssh and fetches the film back.
 ## Ideas to take it further
 
 See https://mixviu.ai/the-worm/#next. In short: mouth and blink animation
-from the voice's loudness, more panels rigged like 1.8 and 10.3, painted
-plates for the people shots (a scene 3 pilot exists), transitions between
+from the voice's loudness, more panels rigged like 1.8 and 10.3, paintings
+split into layers so characters move, transitions between
 scenes, a composed score, per-line voice direction (SSML pauses and
 emphasis), and Ep. 2.
 

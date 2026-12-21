@@ -38,7 +38,7 @@ fn run() -> Result<(), String> {
     opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
     let db = opt.fontdb_mut();
     for f in &fonts {
-        db.load_font_file(f).map_err(|e| format!("font {f}: {e}"))?;
+        db.load_font_data(std::fs::read(f).map_err(|e| format!("font {f}: {e}"))?);
     }
     for face in db.faces() {
         let names: Vec<&str> = face.families.iter().map(|(n, _)| n.as_str()).collect();

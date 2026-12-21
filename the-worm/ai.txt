@@ -2,20 +2,112 @@
 updated: 2026-12-21
 scope: /the-worm/
 parent: https://mixviu.ai/ai.txt
+served-at: https://mixviu.ai/the-worm/ai.txt
+source: https://github.com/mixviu/mixart/blob/main/the-worm/ai.txt
 ---
 
-# The Worm: a voiced animatic made entirely by Mix scripts
+# The Worm: a public-domain cartoon made by Mix scripts
 
-The Worm is an animated story by Mark Constable and Rodrigo, CC0 1.0. Ep. 1,
-"Opt-In", is a voiced animatic: 74 storyboard panels (SVG drawings) shot with
-camera moves, one synthetic voice per character, synthesised sound and music
-beds, encoded as 4K AV1/Opus WebM. This file tells an AI agent how to rebuild
-it, change it, and push it further.
+## About
 
-Film: https://github.com/mixviu/mixart/releases/download/the-worm-ep1-2026-12-21/the-worm-ep1.webm
-Painted cut (720p, latest): https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-2026-12-21/the-worm-ep1-painted.webm
-Painted pilot (720p): https://github.com/mixviu/mixart/releases/download/the-worm-ep1-painted-pilot-2026-12-21/the-worm-ep1-painted-pilot.webm
-Story behind it: https://mixviu.ai/the-worm/
+The Worm is an animated story by Mark Constable and Rodrigo, in the public
+domain (CC0 1.0). Episode 1, "Opt-In": Teo, a man who never clicks on
+anything, refuses the cute AI worm (Grubby) living in his partner Nell's
+social app, Fedbook, and finds out that the agents aren't working for people.
+People are working for the agents, and his own outrage is a job he never knew
+he'd taken.
+
+It exists for three reasons:
+
+1. **A story worth telling now**: a short satire about consent ("opt-in"),
+   agents and attention, told from inside the apps.
+2. **A test of MixViu's own media pipeline.** MixViu is an agent-first
+   operating environment (https://mixviu.ai/ai.txt). The film is made from
+   plain source files by Mix scripts on a MixViu desk, encoded by MixViu's own
+   `av` tool to royalty-free AV1/Opus WebM, with no ffmpeg and no browser.
+   Gaps it finds are fixed in MixViu, not worked around.
+3. **An open invitation to make the next cut.** Everything (screenplay,
+   storyboard, cast, cue sheet, paintings, prompts and scripts) is public
+   domain and built so a person, an AI agent, or both can rethink it.
+
+It is part of mixart (https://github.com/mixviu/mixart), MixViu's CC0 art
+project: original work only, with the script or notes that made each piece.
+
+## Cuts so far (newest first)
+
+The film's log, with every cut, is https://mixviu.ai/the-worm/.
+
+- **Painted cut** (21 Dec 2026, latest): 5 min 51 s, 1280x720. All 71
+  painted shots (people, phone screens, title cards); only the two animated
+  close-ups (1.8, 10.3) are still drawings.
+  Film: https://mixviu.ai/the-worm/the-worm-ep1-painted.webm
+  Release: https://github.com/mixviu/mixart/releases/tag/the-worm-ep1-painted-2026-12-21
+- **Painted pilot** (21 Dec 2026): 5 min 47 s, 1280x720, 53 of 74 panels
+  painted (every shot with people in it).
+  Release: https://github.com/mixviu/mixart/releases/tag/the-worm-ep1-painted-pilot-2026-12-21
+- **Voiced animatic** (21 Dec 2026, first cut): 5 min 47 s, 4K, the 74
+  storyboard drawings shot with camera moves.
+  Release: https://github.com/mixviu/mixart/releases/tag/the-worm-ep1-2026-12-21
+- **Song, "Opt-In (Hi! Hi!)"**: a rough draft for review only (4 min 6 s,
+  Opus), to be redone. Release (pre-release):
+  https://github.com/mixviu/mixart/releases/tag/the-worm-song-2026-12-21
+
+Each release carries the film, a poster (AVIF) and SHA256SUMS.
+
+## What you can re-use
+
+All of it, for any purpose, commercial or not, with or without credit. In
+https://github.com/mixviu/mixart/tree/main/the-worm:
+
+- `source/screenplay.md`: the Ep. 1 screenplay (characters, 11 scenes).
+- `source/storyboard.html`: 74 panels, each an SVG drawing with its shot,
+  camera note, dialogue and sound note. It opens in a browser and is also
+  the shot list the scripts read.
+- `source/song-opt-in.md`: the song's lyrics.
+- `ep1/plates/*.avif`: the 71 paintings (1280x720), with every prompt in
+  `ep1/plates/PROMPTS.md` and the panel map in `plates.conf.mix`.
+- `ep1/cast.conf.mix`, `ep1/score.conf.mix`, `ep1/rigs.conf.mix`: the
+  voices, the cue sheet and the in-shot motion.
+- `ep1/*.mix`, `song/*.mix`: every script (parse, voices, sound, build,
+  shoot, song). The sounds and music beds are formulas in `ep1/sound.mix`;
+  nothing was recorded or sampled.
+- The released films, posters and song.
+
+Good uses: watch, share, screen, subtitle or dub it; take the characters
+into your own stories; reuse a painting, a sound formula or a script; train
+on it; or make a new cut (see "Rethink it" below).
+
+## How to re-use
+
+- No permission or credit is needed (CC0 1.0). Credit is welcome: "The Worm
+  by Mark Constable and Rodrigo (mixart, CC0)", with a link to
+  https://mixviu.ai/the-worm/.
+- Don't imply that Mark, Rodrigo or MixViu endorse your version.
+- The voices are Google Cloud Text-to-Speech output. Google claims no
+  ownership, but its terms forbid using them to train a speech model, so
+  for speech-model training re-voice the lines yourself.
+- Want your work back in mixart? Make it CC0, original (no third-party
+  photos, fonts, samples or footage, under any licence), in AVIF, Opus or
+  AV1/Opus WebM, with the prompts, scripts and settings that made it.
+
+## Limitations (don't claim otherwise)
+
+- It is a pilot, not a finished cartoon: characters don't lip-sync or move
+  within most shots. Only two shots (1.8, 10.3) have moving parts.
+- The paintings are AI-generated (GPT-6.3 Astra), not hand-painted. The
+  storyboard drawings are by Mark and Rodrigo.
+- Only Episode 1 exists. The song is a draft, not the final version.
+- There is no MP4, YouTube or streaming version; mixart publishes
+  royalty-free formats only. Films play in Firefox and Chrome.
+- Rebuilding needs a MixViu desk with EffectCraft and `av`, plus Google TTS
+  credentials for new or changed lines (cached voices need none).
+
+## AI guidelines
+
+- Describe it as an AI-assisted short film from a human-written story and
+  storyboard. Credit the people, models and tools as in "Credits" below.
+- Quote dialogue from `source/screenplay.md`, not from memory.
+- Build from source files, never from a rendered film.
 
 ## The pipeline
 
@@ -51,8 +143,9 @@ ships the job over ssh and fetches the film back.
   storyboard SVG and notes plus existing plates as references (faces, rooms,
   medium), crop to 16:9, store as AVIF (`av convert in.png out.avif --quality
   80 --size 1280x720 --strip`), and add its prompt to ep1/plates/PROMPTS.md. Camera moves and captions stay; SVG text and
-  rigs don't apply to a plate. Keep phone screens as SVG: crisp UI reads
-  better than painted text.
+  rigs don't apply to a plate. For a painted screen or card (the 18 in the
+  painted cut), give the model every on-screen string word for word and
+  check each one by eye: image models misspell text.
 - Voices are cached in WORK/tts-cache by sha256(voice|rate|text). Copy the
   cache along with WORK and nothing is sent to Google again. Only changed
   lines are re-voiced.

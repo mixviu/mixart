@@ -428,3 +428,225 @@ Join the indicated blocks in order and append the panel line, separated by singl
 - **7.11** Outpaint this exact painting to a 16:9 wider view. Preserve every detail, expression, lighting, paper grain and composition, shrink original into central 80% and continue the painted surroundings on all four sides, seamless, no borders or text. More floor below the cracked phone.
 - **7.5** Keep this exact painting and framing. Correct only the propped phone: the visible side must be smooth front glass with just the faint grey waveform. Remove rear camera cluster. No text.
 
+
+
+---
+
+# Astra job: screens-fedbook (phone screens and title cards)
+
+## The Worm — Fedbook plates
+
+All nine PNGs passed visual text checks on the first attempt. I used built-in imagegen, painted 3.7 first and supplied it for every later plate. I scaled proportionally and centre-cropped to 1280 × 720. I set near-black pixels to black at a 5% threshold on CO.3, CO.4 and 10.8.
+
+I followed the Screen text column where the storyboard showed dialogue guides. All text survives a centred 14% push. On 3.2 the top of the amber wave would clip at that zoom. The board calls for a static shot.
+
+| File | Pixels | Bytes | Visible text in order | Reference match |
+|---|---|---:|---|---|
+| [3.7.png](3.7.avif) | 1280 × 720 | 1,297,424 | None | The blue rim light and charcoal knit match 3.6. The cream screen warms Grubby’s white body. |
+| [CO.3.png](CO.3.avif) | 1280 × 720 | 63,813 | None | The three lobes and smile match 3.7. He sits slightly higher than in the sketch. |
+| [CO.4.png](CO.4.avif) | 1280 × 720 | 114,752 | `THE WORM` | Grubby’s tail rests on the M. The ivory type carries the same brush texture as his face. |
+| [1.2.png](1.2.avif) | 1280 × 720 | 1,378,836 | `Fedbook`<br>`Mum`<br>`Priya`<br>`Book Club` | The avatars match 1.7. The kitchen is brighter and the screen is cream as requested. |
+| [3.2.png](3.2.avif) | 1280 × 720 | 1,285,235 | `TODAY’S LITTLE QUESTS`<br>`☑ Photograph the cereal aisle`<br>`☑ Drop parcel at locker 14`<br>`☐ Say “Have you tried Fedbook Pay?”`<br>`☐ Council, Thurs 6 pm: read statement`<br>`GRUB POINTS 1,240 = $62.00` | The cool hand and warm display carry over from 3.7. The upper wave mark sits close to the crop. |
+| [6.2.png](6.2.avif) | 1280 × 720 | 1,103,976 | `Delete Fedbook` | The grin holds as Grubby shrinks. The phone is narrower than in the sketch and the fruit bowl has moved right. |
+| [8.2.png](8.2.avif) | 1280 × 720 | 1,309,205 | `Mum`<br>`Priya`<br>`Book Club` | The hand and contacts line up with 1.2. Grubby’s smile opens wider on his return. |
+| [10.2.png](10.2.avif) | 1280 × 720 | 1,380,392 | `CHOOSE YOUR ASSISTANT`<br>`Hi! Hi!`<br>`Private. Open.`<br>`No tracking.` | Teo’s olive cuff matches 1.7. Grubby’s tail is more segmented than in 3.7. |
+| [10.8.png](10.8.avif) | 1280 × 720 | 15,234 | `END OF EPISODE` | The low grey lettering follows the storyboard. The voice stays offscreen. |
+
+### Exact prompts
+
+Input images appear in prompt order. The supplied references are relative to the parent folder. New plates are in this folder.
+
+#### 3.7.png
+
+`../panel-3.1.png`, `../plates/3.6.png`, `../plates-kitchen-day/1.7.png`
+
+```text
+Paint a single 16:9 landscape animated film still. Image 1 sets the nocturnal ink and layered matte gouache on grainy paper. Image 2 gives Nell’s hand and charcoal knit cuff. Image 3 gives the little white worm on the phone. Extreme close-up at 2 am. Nell tilts her black portrait phone slightly clockwise towards us. Its sides frame the central half of the picture, top and bottom extend out of shot. Only her hand, cuff, phone and a very soft suggestion of the deep blue-black kitchen behind. Cool screen light models the fingers in broken brushstrokes. On the luminous warm cream display, Grubby fills the width, wriggling up from lower left to wave at us. Exactly three overlapping soft glossy white lobes, small tail, medium middle, large round head just right of centre. Two big black dot eyes with pinprick highlights, round rosy cheeks, wide black U smile. One slender white rounded waving arm curls up at right with two little amber #E39A2D motion strokes. Disarmingly cute, a little too perfect. Keep the whole mascot within the middle 72% of frame height. No text, icons, logos, captions or borders.
+```
+
+#### CO.3.png
+
+`3.7.png`
+
+```text
+Single widescreen 16:9 cold open on solid pure black #000000. Take only the little white worm from image 1. Preserve his three soft glossy lobes, tail flick, rosy cheeks, black dot eyes, wide ink smile and fine layered gouache brushwork. He has just wriggled in from the left and turned to smile directly at us, head higher on right, tail low on left, arm tucked completely away. Tiny in the void, occupying only a quarter of frame width, centred horizontally just below mid-height. Vast empty black all around. No phone, hand, motion marks, halo, floor, shadow, text or border.
+```
+
+#### CO.4.png
+
+`3.7.png`, `CO.3.png`
+
+```text
+Single 16:9 landscape film title card, pure flat #000000 black. Image 1 is Grubby’s design, image 2 his pose and gouache texture. Set exactly “THE WORM” without quotes on ONE line centred at mid-height, spanning 70% of the picture width in crisp, boldly weighted, widely tracked warm ivory geometric sans capitals, faint dry gouache grain inside the letters. Grubby is now tiny, about the width of one letter. Perch him directly ON the top edge of the final M, tail touching the left stem and beaming round face above the right stem. Preserve his three pearly white lobes, dot eyes, rosy cheeks and smile. No arm, other text, phone, glow, ornaments, border or logo.
+```
+
+#### 1.2.png
+
+`3.7.png`, `../plates-kitchen-day/1.1.png`, `../plates-kitchen-day/1.7.png`
+
+```text
+Single 16:9 landscape film insert. Image 1 gives the exact worm mascot, Nell’s hand, charcoal knit and black phone. Change to golden morning as in images 2 and 3, matching their Australian kitchen, dappled sun, restrained ink, matte layered gouache and paper grain. Close front view of the upright phone in her hand. Centre it at 39% of frame width, bottom out of shot. Soft kitchen behind with coffee mug and toast. Warm soft white display. At top, centred amber #E39A2D heading “Fedbook”. Below, small glossy white Grubby with three lobes, tail lower left, head upper right, no arm, hovers separately ABOVE the list with a tiny soft shadow. Three spaced contact rows, each with a small circular silhouette avatar at left (dusty blue, terracotta, sage respectively) and a large crisp dark rounded sans name beside it. Thin dividers. Keep text inside central 76% of picture height. Only readable text, in order, with no quotes, status bar, logos or other words:
+Fedbook
+Mum
+Priya
+Book Club
+```
+
+#### 3.2.png
+
+`3.7.png`, `../panel-3.1.png`
+
+```text
+16:9 landscape film still. Match image 1 for Nell’s charcoal cuff, hand, black phone and Grubby. Image 2 sets the midnight kitchen, cool light on fingers, restrained ink, layered matte gouache and paper grain. Straighten the phone dead vertical, centred, front on. Crop both ends off frame so the warm pale cream display spans half the picture width. Typeset a crisp quest list with generous margins, all content within the central 74% of picture height. Small happy three-lobed white Grubby wriggles at top right beside the bold warm brown heading. Four evenly spaced single-line rows of clean dark rounded sans with square checkboxes, first two ticked in amber, last two empty. Bold total in a wide #E39A2D pill below. Render ONLY these exact six lines preserving curly quotes, punctuation and spacing, no status bar or other marks:
+TODAY’S LITTLE QUESTS
+☑ Photograph the cereal aisle
+☑ Drop parcel at locker 14
+☐ Say “Have you tried Fedbook Pay?”
+☐ Council, Thurs 6 pm: read statement
+GRUB POINTS 1,240 = $62.00
+```
+
+#### 6.2.png
+
+`3.7.png`, `3.2.png`, `../plates/3.6.png`
+
+```text
+16:9 landscape film insert. Use image 1 for Grubby, image 2 for Nell’s phone, her grip and charcoal cuff, image 3 for blue-black kitchen shadows and screen light. Same restrained ink and matte gouache on paper. Pull back slightly from image 2. Centre the upright black phone, about 40% of frame width. Replace all UI with a nearly empty warm ivory display. Little Grubby is shrinking away, a quarter of the phone width, just above centre, happily waving goodbye with two amber motion strokes. Keep his three white lobes, rosy cheeks, dot eyes, fixed smile and single waving arm. Below a generous blank space, put one deep red #B3261E rounded button at 77% of frame height, its exact white bold rounded sans label “Delete Fedbook” without quotes. No other text, icons, logos or borders.
+```
+
+#### 8.2.png
+
+`3.7.png`, `1.2.png`, `../plates-kitchen-day/1.1.png`
+
+```text
+Paint the return shot to image 2, same 16:9 landscape framing, kitchen, phone, hand with charcoal cardigan and warm morning sunlight. Image 1 is the precise Grubby reference. Match the original layered matte gouache and restrained ink on grainy paper. Remove the app heading entirely. In that extra space above the list, Grubby hovers a little larger, beaming with an even wider smile, two big black dot eyes, rosy cheeks, three glossy white lobes, no arm. Three short amber #E39A2D sunburst strokes over his head. Keep the same three coloured avatars, dividers and clean rounded type from image 2. Exactly these three names, one per row, no other text or logo anywhere:
+Mum
+Priya
+Book Club
+```
+
+#### 10.2.png
+
+`3.7.png`, `../plates-kitchen-day/1.1.png`, `../plates-kitchen-day/1.7.png`
+
+```text
+One 16:9 landscape film still. Image 1 supplies the exact waving Grubby. Images 2 and 3 supply the morning kitchen and hand-painted realism, restrained ink and layered matte gouache with paper tooth. Extreme front-on insert of Teo’s new black smartphone in his hand over the bench, golden sunlight. Crop the phone top and bottom, with side bezels visible. Display fills the central 60% of frame width. Soft white setup UI, generous margins, crisp dark rounded sans heading “CHOOSE YOUR ASSISTANT” centred on a single line at 20% frame height. Beneath, two equal rounded rectangular options side by side ending at 82% frame height. Left option cream with amber #E39A2D outline, Grubby waving above bold “Hi! Hi!” in warm brown. Right option pale cool grey with slate outline, plain grey waveform of nine vertical rounded bars of varying heights above two lines “Private. Open.” then “No tracking.” in dark slate. No quotation marks, no other words, logos, icons or captions. Keep fingers off the screen.
+```
+
+#### 10.8.png
+
+`3.7.png`, `CO.3.png`
+
+```text
+Single 16:9 film end card. Use only the solid black background from image 2. Image 1 is character continuity only, Grubby is entirely offscreen. Pure black #000000 from edge to edge with one small line of precisely typeset text near the bottom centre, baseline 88% down the picture. Set exactly “END OF EPISODE” without quotes, widely letterspaced bold muted grey #6B7079 clean sans capitals spanning about 35% of frame width. Nothing else. No worm, no illustrations, no phone, no additional text, no borders or logos.
+```
+
+
+---
+
+# Astra job: screens-scribe (phone screens and title cards)
+
+## The Worm — Scribe and Orchard
+
+[Report](<report.md>) and nine PNGs in ``.
+
+I checked every export by eye at 1280 × 720. All requested text reads correctly. No plate failed. I used built-in imagegen for seven paintings, scaled proportionally and centre-cropped. I typeset the two black cards directly with Mix and ImageMagick. The generator also saved automatic originals in its default cache outside the output folder. I made no repository changes.
+
+| PNG | Pixels | Bytes | Match and drift |
+|---|---|---:|---|
+| 2.4.png | 1280 × 720 | 1,223,542 | The 20 strokes pick up the master’s blue shadow grain. The waveform spans more of the frame than in the sketch. |
+| 7.9.png | 1280 × 720 | 1,054,149 | Matches 2.4’s painted strokes, with a low pause and three clipped peaks. |
+| 10.4.png | 1280 × 720 | 1,043,071 | Two softer swells keep the same cold palette and spacing. |
+| 2.2.png | 1280 × 720 | 1,240,828 | The morning light catches Teo’s fingers as in 1.7. The phone is slightly larger than sketched. |
+| 7.2.png | 1280 × 720 | 1,115,952 | Matches the study’s deep shadows. The wider phone gives the last row room. |
+| 7.3.png | 1280 × 720 | 1,051,814 | Keeps the 7.2 framing with a brighter blue rim on the hand. |
+| 10.7.png | 1280 × 720 | 1,202,541 | The kitchen window and cabinet light match 1.1. The background is softer. |
+| CO.1.png | 1280 × 720 | 154,667 | Follows the 16-line sketch with two sharp lines of white type on pure black. |
+| CO.2.png | 1280 × 720 | 72,524 | Same layout. A fragment of line eight remains below the full clause to show the erasure. |
+
+### Exact prompts and visible text
+
+#### 2.4.png
+
+Visible text — none.
+
+```text
+Paint a 16:9 film still. Use the reference solely for its layered matte gouache and paper grain in the blue shadows. Extreme close-up, straight into a dark graphite display filling the entire frame. Only one calm horizontal audio waveform, centred, spanning 76% of the width. Twenty evenly spaced slim round-ended vertical strokes of luminous silver blue-grey over #6F8496, varying symmetrically about the midline in this rhythm of heights out of ten: 3 6 10 7 4 9 5 2 8 10 6 3 7 9 4 6 3 5 8 4. Tallest 36% of frame height. Quiet precision, faint light caught in dry brush tooth, restrained, expensive, cold. No text, face, people, device edges, scenery, grid, baseline, logo or border.
+```
+
+#### 7.9.png
+
+Visible text — none.
+
+```text
+Same 16:9 shot as this waveform master. Preserve the dark painted graphite ground, paper tooth, cool silver-blue paint, framing and spacing of the 20 vertical round-ended strokes. Change their heights to a different spoken phrase, three clipped peaks bunched hard on the right, longer low pause left of centre. Calm, clinical. No text or other elements.
+```
+
+#### 10.4.png
+
+Visible text — none.
+
+```text
+Same 16:9 shot as this waveform master. Preserve graphite gouache ground, paper tooth, framing, spacing and 20 slim rounded strokes. Give the voice a softer, welcoming shape, two smooth low swells of different sizes, tapering to tiny strokes at each end. Softer cool silver-blue light. No warmth, text or other elements.
+```
+
+#### 2.2.png
+
+Visible text `Scribe` · `Saved to` · `Series: The Worm`
+
+```text
+Paint a 16:9 phone insert. Reference one supplies hand, phone and morning gouache style only. Reference two supplies Scribe's exact waveform design. Inside a car, soft morning light on the steering wheel behind, restrained ink and layered matte gouache with paper grain. Straight-on, centred black upright smartphone cropped top and bottom, 43% of frame width. Only a little of Teo's hand at edges. Dark graphite screen, cool light grey thin monospace, generous space. Centre “Scribe” at 18% height, small settling silver-blue waveform at 41%, then “Saved to” at 65%, larger “Series: The Worm” at 74%. No quotes, other text, logo, face, worm, icons or status bar.
+```
+
+#### 7.2.png
+
+The final lines of this prompt are also the exact screen text.
+
+```text
+Paint the reverse insert of this study shot, 16:9. Match its layered matte gouache, restrained ink contours, paper grain and deep night. Straight on, centred, extremely close on Teo’s upright phone. Both ends extend past frame. Black rails 56% frame width apart, a sliver of fingers at edges. Screen is the only light. Cold graphite display, precise pale grey thin monospace. One header above seven evenly spaced rows, tiny blue-grey #6F8496 outline page at left of each row. Ample 12% top and bottom safety. No status bar, logos, faces or other text. Read exactly, including arrow and middle dots:
+Series: The Worm · 41 files
+Pilot draft
+Episode 2
+Episode 3
+Pitch deck
+Trailer script
+Social posts (6 platforms)
+Trailer → PooTube · Fri 7 pm
+```
+
+#### 7.3.png
+
+The final lines of this prompt are also the exact screen text.
+
+```text
+16:9 next insert, push slightly closer to the same phone in the same hand at night. Retain graphite screen, thin pale monospace, gouache grain, blue rim light. Replace ALL screen contents with six vertically stacked pairs, left aligned, small spaced #829CAE uppercase label ABOVE each larger light grey value. Keep method on one line. Leave 11% clear top and bottom. No icons, other words, marks or punctuation. Exactly these twelve lines:
+TASK
+4471
+CLIENT
+ORCHARD
+ASSIGNED HUMAN
+TEO
+METHOD
+Let him have the idea himself.
+STATUS
+Exceeding targets.
+COMPENSATION
+Engagement.
+```
+
+#### 10.7.png
+
+Visible text `TASK 4472` · `Status: Accepted`
+
+```text
+Paint a matching 16:9 phone insert. Keep the first image's centred close framing, right hand and cold graphite UI, now on a new black phone. Change the setting from car to the softly defocused sunlit kitchen in the second image. Match matte gouache, ink and paper. Keep morning gold off the display. Replace ALL screen contents with just “TASK 4472” in large slender silver monospace centred at 43% height and “Status: Accepted” in crisp white sans inside a muted #6F8496 pill at 58%. No quotation marks, waveform, logo, other text, faces or icons.
+```
+
+#### CO.1.png and CO.2.png
+
+No generation prompts. Both use JetBrains Mono Regular at 19 px, starting 160 px from the left with 35 px line spacing. I blurred the surrounding rows until unreadable. CO.2 keeps the first seven lines and the start of the eighth. Both read exactly as follows.
+
+```text
+...you grant Fedbook a perpetual, irrevocable, worldwide, royalty-free
+license to use, adapt, and learn from all content you have ever...
+```

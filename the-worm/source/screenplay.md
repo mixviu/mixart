@@ -158,13 +158,6 @@ Worms. Agents?
 They can't open doors, mate. Can't shake hands. Can't sit in a room and nod. Can't stand in a queue. So they rent us. We're the hands.
 
 **TEO**\
-
-
-|  |  |  |
-| --- | --- | --- |
-|  |  |  |
-|  |  |  |
-
 And they fight over you?
 
 **KAI**\

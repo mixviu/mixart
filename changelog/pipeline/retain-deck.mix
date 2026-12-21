@@ -1,0 +1,37 @@
+-- Keep bounded parity evidence before frames/ and recordings are pruned.
+-- mix retain-deck.mix RUN [JSON scene timing: {scene,starts,frames,fps}]
+$run=args()[0]
+$out=path_join($run,"deck-evidence")
+mkdir($out,{parents:true})
+for $name in ["deck.json","deck.html","deck.css","deck.js","anim.css","sting.html","episode.mix","structure-audit.json","content-audit.json"]
+  if is_file(path_join($run,$name)) then write_file(path_join($out,$name),read_file(path_join($run,$name))) end
+end
+if is_dir(path_join($run,"assets")) then run_argv_must(["rsync","-a",path_join($run,"assets"),$out.."/"]) end
+$manifest=if is_file(path_join($out,"manifest.json")) then read_json(path_join($out,"manifest.json")) else {version:1,chrome:{}} end
+$manifest.native_envelope=is_file(path_join($out,"deck.json"))
+if len(args())>1 then
+  $timing=json_parse(args()[1]);$samples=[]
+  $dir=path_join(path_join($out,"chrome"),$timing.scene)
+  mkdir($dir,{parents:true})
+  if $timing.still!=nil then
+    $input=$timing.still.path
+    $output=path_join($dir,"build-"..to_string($timing.still.build)..".png")
+    run_argv_must(["cp",$input,$output])
+    $old=($manifest.chrome[$timing.scene] ?? {}).samples ?? []
+    $samples=filter($old,fn($s)=$s.build!=$timing.still.build)
+    push($samples,{build:$timing.still.build,path:substr($output,len($out)+1),sha256:split(run_argv_must(["sha256sum",$output])," ")[0]})
+  else
+  for $i=0 to len($timing.starts)-1
+    $frame=if $i+1<len($timing.starts) then ceil($timing.starts[$i+1]*$timing.fps)-1 else $timing.frames-1 end
+    $input=path_join(path_join(path_join($run,"frames"),$timing.scene),"f"..lpad(to_string($frame),5,"0")..".png")
+    $output=path_join($dir,"build-"..to_string($i)..".png")
+    if not is_file($input) then raise("PARITY_FRAME","missing "..$input) end
+    run_argv_must(["cp",$input,$output])
+    push($samples,{build:$i,frame:$frame,time:$frame/$timing.fps,path:substr($output,len($out)+1),sha256:split(run_argv_must(["sha256sum",$output])," ")[0]})
+  end
+  end
+  $manifest.chrome[$timing.scene]={timing:$timing,samples:$samples}
+end
+$manifest.source_sha256=run_argv_must(concat(["sha256sum"],filter(map(["deck.json","deck.html","deck.css","deck.js","anim.css","episode.mix"],fn($n)=path_join($out,$n)),fn($p)=is_file($p))))
+write_file(path_join($out,"manifest.json"),json_encode($manifest,true))
+print({evidence:$out,native:$manifest.native_envelope,chrome_scenes:len(keys($manifest.chrome))})

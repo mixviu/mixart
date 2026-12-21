@@ -1,0 +1,29 @@
+-- Lab tutorial: System Monitor over the Bus. Read-only: never signals a process.
+{
+  id: "monitor-basics",
+  title: "Watching the system with Monitor",
+  covers: ["apps/monitor"],
+  apps: ["monitor"],
+  target: {app_id: "dev.mixos.monitor"},
+  max_seconds: 150,
+  steps: [
+    {id: "intro", say: "Monitor shows what the desktop is running, and every view is a Bus command, so an agent can read the same numbers you see.",
+      do: [["monitor", "monitor.tab", {tab: "processes"}]], hold: 0.6},
+    {id: "sort", say: "Sort the processes by CPU, busiest first.",
+      do: [["monitor", "monitor.sort", {column: "cpu", reverse: true}]], hold: 1.0},
+    {id: "filter", say: "Filter by command. Here, the viu toolkit hosts and the compositor.",
+      -- not "viu": that also matches the take runner's own command line under the hub path
+      do: [["monitor", "monitor.filter", {text: "/opt/mix/bin/viu"}]], hold: 1.0},
+    {id: "tree", say: "Tree view shows which process started which.",
+      do: [["monitor", "monitor.tree", {on: true}]], hold: 1.0},
+    {id: "select", say: "Select the top row. Its details follow the selection.",
+      do: [["monitor", "monitor.select", {pid: {pick: {app: "monitor", cmd: "monitor.rows", args: {}, path: ["rows", 0, "pid"]}}}]], hold: 1.0},
+    {id: "cpu", say: "The performance page charts CPU over the last minute.",
+      do: [["monitor", "monitor.tab", {tab: "performance"}], ["monitor", "monitor.section", {section: "cpu"}]], hold: 1.2},
+    {id: "memory", say: "And memory, on the same page.",
+      do: [["monitor", "monitor.section", {section: "memory"}]], hold: 1.2},
+    {id: "outro", say: "Every view here came from a Bus call. An agent watching for trouble uses exactly the same commands.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["monitor", "monitor.filter", {text: ""}], ["monitor", "monitor.tree", {on: false}], ["monitor", "monitor.tab", {tab: "processes"}]]
+}

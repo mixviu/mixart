@@ -1,0 +1,46 @@
+-- Compare a shadow render with the held uploaded-run records; never ffprobe.
+-- Criteria (Fable under Mark's delegation, 2026-11-27):
+--   duration: native matches its own plan within a frame; the gap to the
+--     ffmpeg build is bounded, not matched (ffmpeg's -shortest trims each take
+--     to its narration end plus AAC rounding; native keeps the full take).
+--   chapters: same count, names and order; each native time 0..ceil(gap) s
+--     after ffmpeg's.
+--   loudness: the -14 LUFS / <= -1 dBTP contract, never ffmpeg's own result.
+--   receipt: verified, mastered, no missing endpoint fades.
+-- The dav1d MD5 oracle belongs in render-metrics.mix, not here.
+$o = getopt(args(),{av:{arg:true}})
+if len($o.errors)>0 or len($o.rest)!=1 then raise("USAGE","compare-av.mix RUN [--av PATH]") end
+$run = realpath($o.rest[0])
+$dir = path_join($run,"av")
+$lib = require("av-plan.mix")
+$r = read_json(path_join($dir,"render.json"))
+$b = read_json(path_join($run,"build.json"))
+$p = json_parse(run_argv_must([$o.opts.av ?? "/opt/mix/bin/av","probe",path_join($run,"episode.webm")],{timeout:600}))
+$c = read_json(path_join($dir,"chapters.json"))
+$old = read_json(path_join($run,"chapters.json"))
+$lufs = to_number($b.loudness.lufs)
+$audio = $r.render.audio
+$d = $p.duration-$b.seconds
+$clips = len(filter($r.parts,fn($x)=$x.kind == "clip"))
+$chap_ok = len($c) == len($old) and len($c) > 0
+if $chap_ok then
+  for $i = 0 to len($c)-1
+    $dt = $c[$i].t-$old[$i].t
+    if $c[$i].s != $old[$i].s or $dt < 0 or $dt > ceil(max($d,0)) then $chap_ok = false end
+  end
+end
+$checks = {
+  duration: abs($p.duration-$r.seconds)<=1/30,
+  ffmpeg_delta: $d>=-1/30 and $d<=0.5*$clips+1/30,
+  chapters: $chap_ok,
+  loudness: abs($audio.encoded.integrated_lufs+14)<=0.2,
+  true_peak: $audio.encoded.true_peak_dbtp<=-1,
+  mastered: $audio.target_reached == true and $audio.refused != true,
+  verified: $r.status == "verified",
+  endpoint_fades: $r.missing_endpoint_fades == false
+}
+$res = {ok:all(values($checks),fn($x)=$x),checks:$checks,seconds:$p.duration,plan_seconds:$r.seconds,reference_seconds:$b.seconds,reference_container_seconds:$b.probe.format.duration,ffmpeg_delta_s:$d,clips:$clips,chapters:len($c),lufs:$audio.encoded.integrated_lufs,reference_lufs:$lufs,true_peak:$audio.encoded.true_peak_dbtp,missing_endpoint_fades:$r.missing_endpoint_fades}
+write_file(path_join($dir,"compare.json"),json_encode($res,true))
+$lib.verify_probe($p,$r.seconds)
+print(json_encode($res))
+if not $res.ok then exit(1) end

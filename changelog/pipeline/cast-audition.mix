@@ -1,0 +1,32 @@
+-- Cast audition (Fable, 2026-11-27): one line per avatar in its proposed
+-- Chirp 3 HD voice, synthesised on media desk, for Mark to pick by ear.
+--   mix cast-audition.mix [OUTDIR]
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$here = dirname(script_path())
+$out = $cli.args[0] ?? path_join($private.hub_root, "_var/cast-audition")
+$lex = load_data(path_join(dirname($here), "lexicon.conf.mix"))
+fn spoken($t, $lex)
+  $s = $t
+  for $w in keys($lex.say)
+    $s = re_replace($s, "\\b" .. $w .. "\\b", $lex.say[$w])
+  end
+  return $s
+end
+$cast = [
+  {file: "1-cyclops-charon.wav", voice: "en-US-Chirp3-HD-Charon", rate: "0.95",
+   text: "Hello, I'm Cyclops, the host of this MixViu desk. Today Brontes and Arges are helping me show you how av renders our videos."},
+  {file: "2-brontes-fenrir.wav", voice: "en-US-Chirp3-HD-Fenrir", rate: "1.0",
+   text: "Brontes here. I build things. Give me a terminal and a branch, and I'll have viu compiled before you finish your coffee."},
+  {file: "3-arges-kore.wav", voice: "en-US-Chirp3-HD-Kore", rate: "1.0",
+   text: "And I'm Arges. I keep the lights on: mail, web and the services, all watched from the monitor."},
+  {file: "4-arges-zephyr-alt.wav", voice: "en-US-Chirp3-HD-Zephyr", rate: "1.0",
+   text: "And I'm Arges. I keep the lights on: mail, web and the services, all watched from the monitor."}
+]
+run_argv_must(["mkdir", "-p", $out])
+for $c in $cast
+  $r = run_argv_must(["/opt/mix/bin/mix", path_join($here, "media-service.mix"), "tts", "--text", spoken($c.text, $lex),
+    "--voice", $c.voice, "--rate", $c.rate, "--out", path_join($out, $c.file)], {timeout: 180})
+  print($c.file .. " " .. trim($r))
+end

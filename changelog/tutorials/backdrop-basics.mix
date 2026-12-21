@@ -1,0 +1,23 @@
+-- Lab tutorial: the desktop background over the Bus. Saves the wallpaper
+-- document first and restores it afterwards (primary desk's container store).
+{
+  id: "backdrop-basics",
+  title: "Changing the desktop background",
+  covers: ["apps/backdrop"],
+  apps: ["backdrop"],
+  target: {app_id: "backdrop-surface"},
+  max_seconds: 150,
+  restore: {read: "backdrop.state", from: "config", write: "backdrop.set", fields: ["schema", "default", "outputs"]},
+  steps: [
+    {id: "intro", say: "The desktop background is its own small service, and like everything in MixViu it takes its orders over the Bus.",
+      do: [], hold: 0.8},
+    {id: "colour", say: "Start with a plain colour.",
+      do: [["backdrop", "backdrop.set", {schema: 1, default: {colour: "#1f4e79"}}]], hold: 1.2},
+    {id: "photo", say: "Now a photograph, cropped to fill the screen.",
+      do: [["backdrop", "backdrop.set", {schema: 1, default: {image: "/opt/mix/share/wallpapers/photos/yosemite-mirror-lake.jpg"}}]], hold: 1.5},
+    {id: "generated", say: "Or one of the generated images that ship with MixViu.",
+      do: [["backdrop", "backdrop.set", {schema: 1, default: {image: "/opt/mix/share/wallpapers/generated/gen-03-nebula.jpg"}}]], hold: 1.5},
+    {id: "outro", say: "Colours and pictures, each set with a single Bus call.",
+      do: [["backdrop", "backdrop.view.set", {view: "wallpaper"}]], hold: 1.0}
+  ]
+}

@@ -1,0 +1,42 @@
+-- Demo: av render on a desk (mixviu #279, #283; av shipped in gold 0c2ff6cf
+-- and 3c3ce1fb). Build an eight-second programme from three solid colours,
+-- two crossfades and a narration WAV, render it to AV1 + Opus WebM and read
+-- the receipt. Scratch files under /var/tmp/av-demo inside the desk; the
+-- seeded voice is TTS of a public sentence. av-probe reads the result back
+-- and removes the directory.
+{
+  id: "av-render",
+  title: "av render: a programme from colours and a voice",
+  covers: ["services/av", "libraries/media/audio", "libraries/media/av1", "libraries/media/webm", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  seed: {"demo/av-voice.wav": "@hub_root@/media/runs/demo/av-voice.wav"},
+  setup: [["term", "term.tab.new", {title: "av"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-rf\", \"--\", \"/var/tmp/av-demo\"]); run_argv([\"mkdir\", \"-p\", \"/var/tmp/av-demo\"]); run_argv([\"cp\", \"@hub_root@/media/runs/demo/av-voice.wav\", \"/var/tmp/av-demo/voice.wav\"])\n"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]],
+  steps: [
+    {id: "intro", say: "This is av, MixViu's own offline media tool, written in pure Rust. Since yesterday's gold it is installed on every desk. Here on the local desk, we'll build a short programme from three colours and a voice.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$d = \"/var/tmp/av-demo\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([\"ls\", \"-l\", $d]).stdout)\n"}]], hold: 1.2},
+    {id: "segments", say: "The timeline is plain data. Three segments: one second of black, then blue, then orange. Solid colours are new today, beside recorded takes and P N G stills.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$v = []\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "push($v, {solid: \"black\", at_s: 0, duration_s: 1})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "push($v, {solid: [40, 90, 200], at_s: 1, duration_s: 3})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "push($v, {solid: [230, 120, 30], at_s: 4, duration_s: 4})\n"}]], hold: 1.2},
+    {id: "fades", say: "Half-second crossfades where each colour starts, the voice half a second in, and a loudness target of minus fourteen L U F S, YouTube's reference.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$x = [{at_s: 1, duration_s: 0.5}, {at_s: 4, duration_s: 0.5}]\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$a = {sample_rate: 48000, channels: 2, sources: [{path: \"voice.wav\", at_s: 0.5}], master: {integrated_lufs: -14, true_peak_dbtp: -1}}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$e = {speed: 10, qp: 100, tile_cols: 1, tile_rows: 1, threads: 2, chunks: 1, keyint_s: 60}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "write_file($d .. \"/t.json\", json_encode({version: 1, duration_s: 8, video: {width: 1280, height: 720, fps: 30, segments: $v, crossfades: $x}, audio: $a, encode: $e}))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]], hold: 1.0},
+    {id: "render", say: "Now render it. av encodes A V one video and Opus audio into one WebM file, and prints a receipt. Two hundred and forty frames out, but most are tiny repeats: a held colour doesn't need encoding twice.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$r = json_parse(run_argv([\"/opt/mix/bin/av\", \"render\", $d .. \"/t.json\", \"--out\", $d .. \"/o.webm\"]).stdout)\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({frames: $r.frames_out, encoded: $r.frames_encoded, repeats: $r.repeats, bytes: $r.bytes, seconds: round($r.wall_s, 2)}))\n"}]], hold: 2.0},
+    {id: "loudness", say: "The receipt also says what mastering did to the voice: how loud it was going in, and how loud the encoded Opus measures coming out, against the target.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({before: round($r.audio.before.integrated_lufs, 2), encoded: round($r.audio.encoded.integrated_lufs, 2), peak: round($r.audio.encoded.true_peak_dbtp, 2), reached: $r.audio.target_reached}))\n"}]], hold: 2.0},
+    {id: "outro", say: "No ffmpeg, no Python, nothing from outside: one Mix map in, one WebM out. Next, we read that file back.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.execute", {id: "tab.close"}]]
+}

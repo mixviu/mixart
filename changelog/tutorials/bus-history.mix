@@ -1,0 +1,37 @@
+-- Demo: noded's private Bus history (mixviu #293, gold 3629aec6). On primary desk
+-- the broker writes one metadata-only JSON row per Bus message to an
+-- operator-private file (0700 directory, 0600 file). The take reads it from
+-- the terminal with Mix: modes, row count by kind, the logger_start gap row,
+-- one message row and the busiest commands. Read-only; every name shown is
+-- a local primary desk service (checked 2026-11-26: no host or peer names).
+{
+  id: "bus-history",
+  title: "Bus history: every message on the desk, metadata only",
+  covers: ["services/noded", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "history"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]],
+  steps: [
+    {id: "intro", say: "Since last night's gold, the Bus broker on this desk keeps a history: one row for every message, written to a file only the desk's own account can read.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$h = \"/opt/mix/var/desk/var/log/noded/primary_desk\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([\"stat\", \"-c\", \"%A  %n\", $h, $h .. \"/bus.jsonl\"]).stdout)\n"}]], hold: 1.5},
+    {id: "count", say: "Each line is one JSON object. Read the file with Mix and count the rows by kind: messages, plus a gap row that marks where logging started.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$rows = map(split(trim(read_file($h .. \"/bus.jsonl\")), \"\\n\"), fn($l) = json_parse($l))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$g = group_by($rows, fn($r) = $r.kind)\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(map(keys($g), fn($k) = $k .. \" \" .. len($g[$k]))))\n"}]], hold: 1.5},
+    {id: "gap", say: "This is the gap row. It marks where the logger started and when the previous rows ended: null here, because this is the first start. A reader always knows where the history has holes.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode($g.gap[0]))\n"}]], hold: 2.0},
+    {id: "row", say: "And one message row: when, which service sent it, to whom, the command, the outcome and the size in bytes. The body itself is never written down.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$m = $g.message; $t = filter($m, fn($r) = $r.command == \"term.type\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(if len($t) > 0 then $t[len($t) - 1] else $m[len($m) - 1] end))\n"}]], hold: 2.5},
+    {id: "top", say: "Because the rows are plain data, questions are one line of Mix. Which commands kept this desk busiest? Topic publishes and the shell's scene traffic.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$c = group_by($m, fn($r) = $r.command)\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "for $k in slice(sort_by(keys($c), fn($k) = 0 - len($c[$k])), 0, 5); print(len($c[$k]) .. \"  \" .. $k); end\n"}]], hold: 2.5},
+    {id: "outro", say: "Files rotate daily and by size, and are kept for thirty days. This is the first piece of self-disclosure: MixViu showing what it did, as rows first.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.execute", {id: "tab.close"}]]
+}

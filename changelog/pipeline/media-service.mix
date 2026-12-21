@@ -1,0 +1,350 @@
+-- Narration, upload and the shared episode lock on the media desk.
+-- Credentials stay in the isolated media account’s database.
+--   mix media-service.mix stage
+--       copy tts.mix, youtube.mix into media desk's /var/tmp/adv-av-pipeline
+--   mix media-service.mix preflight [--min-free-gb N] [--token NAME] [--channel TITLE]
+--       free space, clock skew, TTS token + one synth, YouTube whoami/channel,
+--       upload endpoint reachable; prints JSON, exits 1 on any failure
+--   mix media-service.mix tts --text T --out /abs/local.wav [--voice V] [--rate R] [--cache IGNORED]
+--       tts.mix's CLI and output, synthesised on media desk (cache /var/tmp/adv-tts-cache)
+--   mix media-service.mix upload --run DIR --token NAME --meta FILE --receipt FILE [--channel TITLE]
+--       upload DIR/episode.webm from media desk (the kept render copy when its
+--       sha256 matches, else a fresh push); pulls the receipt back
+--   mix media-service.mix playlist-create --token NAME --channel UC... --title T [--description D] [--status public|unlisted|private]
+--       create a playlist on the token's channel (refused if the token is another channel's)
+--   mix media-service.mix homecheck
+--       exit 1 while media desk's session home holds sensitive state (keys, hub clone, secrets, Claude)
+--   mix media-service.mix clean --run DIR
+--       remove the run's kept render and upload copies on media desk
+--   mix media-service.mix lock episode --run NAME [--hold S] [--retries N] [--wait S] [--lock-token T]
+--   mix media-service.mix lock ship --by WHO [--hold S] [--lock-token T]
+--   mix media-service.mix lock release episode|ship [--lock-token T]
+--   mix media-service.mix lock status
+--       one lock (Fable): an episode run refuses while a ship holds media desk
+--       (bounded retry), and a ship refuses while an episode holds it. The
+--       lock lives in media-lock.mix (2026-11-30, Astra round 2): one
+--       directory under a short arbiter, an expiry so a crashed holder frees
+--       media desk after --hold seconds, and a holder token (--lock-token or
+--       the configured ship-lock token variable): a take with the same kind and token
+--       re-enters, and a release with a token removes only that holder.
+--       Exit 3 when a take is refused or a release finds another holder.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$HOST = $private.media_host
+$PIPE = "/var/tmp/adv-av-pipeline"
+-- tts.mix and youtube.mix run as `media` from this root-owned dir: a
+-- session-writable copy run as media would hand the key to the session.
+$BIN = path_join($private.media_home, "bin")
+$REMOTE_CONF = path_join($BIN, "changelog.conf.mix")
+$CACHE = "/var/tmp/adv-tts-cache"
+$LOCK = $private.media_lock
+$here = dirname(script_path())
+$a = $cli.args
+$cmd = $a[0] ?? ""
+$o = getopt(slice($a, 1), {text: {arg: true}, out: {arg: true}, voice: {arg: true}, rate: {arg: true}, cache: {arg: true},
+  run: {arg: true}, token: {arg: true}, meta: {arg: true}, receipt: {arg: true}, channel: {arg: true},
+  title: {arg: true}, description: {arg: true}, status: {arg: true},
+  "min-free-gb": {arg: true}, hold: {arg: true}, retries: {arg: true}, wait: {arg: true}, by: {arg: true}, "lock-token": {arg: true}})
+-- The holder token: --lock-token, else the configured ship-lock token variable (nightly.mix
+-- hands its token to gold_ship and episode.mix that way), else none.
+$LTOK = $o.opts["lock-token"] ?? env($private.lock_token_env, "")
+if len($o.errors) > 0 then raise("USAGE", join($o.errors, "; ")) end
+
+fn remote($src, $bind, $t)
+  $x = ssh_mix($private.media_host, $src, {bindings: $bind, timeout: $t})
+  if not $x.ok then raise("MEDIA_DESK", trim($x.stderr) .. " " .. trim($x.stdout)) end
+  return trim($x.stdout)
+end
+
+-- A Mix script on media desk as `media` (non-login, with the configured home, so the secrets
+-- DB path in tts.mix/youtube.mix resolves to media desk's own). Returns {rc, out, err}.
+$AS_USER = "$r = run_argv(concat([\"runuser\", \"-u\", $user, \"--\", \"env\", \"HOME=\" .. $home, \"MIXART_CHANGELOG_CONF=\" .. $conf, \"/opt/mix/bin/mix\"], $argv), {timeout: $t})
+print(json_encode({rc: $r.exit_code, out: $r.stdout, err: $r.stderr}))"
+fn as_user($argv, $t)
+  return json_parse(remote($AS_USER, {argv: $argv, t: $t, user: $private.media_user, home: $private.media_home, conf: $REMOTE_CONF}, $t + 60))
+end
+
+fn scp_to($files, $dest)
+  run_argv_must(concat(concat(["scp", "-q", "-o", "BatchMode=yes"], $files), [$private.media_host .. ":" .. $dest]), {timeout: 600})
+end
+
+fn stage()
+  remote("run_argv_must([\"install\", \"-d\", \"-m\", \"0755\", \"-o\", $user, \"-g\", $user, $c])", {c: $CACHE, user: $private.media_user}, 60)
+  scp_to([path_join($here, "tts.mix"), path_join($here, "youtube.mix"), path_join($here, "changelog-config.mix")], $BIN .. "/")
+  remote("run_argv_must([\"chown\", \"root:root\", path_join($b, \"tts.mix\"), path_join($b, \"youtube.mix\"), path_join($b, \"changelog-config.mix\")]); run_argv_must([\"chmod\", \"0644\", path_join($b, \"tts.mix\"), path_join($b, \"youtube.mix\"), path_join($b, \"changelog-config.mix\")])", {b: $BIN}, 60)
+  $credential_config = {secrets_db: $private.media_secrets_db, tts_credential: $private.tts_credential,
+    youtube_default_token: $private.youtube_default_token, youtube_client: $private.youtube_client}
+  remote("write_atomic($path, $body, {mode: 384}); run_argv_must([\"chown\", \"root:\" .. $user, $path]); run_argv_must([\"chmod\", \"0640\", $path])",
+    {path: $REMOTE_CONF, body: json_encode($credential_config), user: $private.media_user}, 60)
+end
+
+fn now_s() = floor(time())
+
+-- Lock primitives: media-lock.mix, run on media desk as root (one lock, an
+-- arbiter, holder tokens; see its header).
+$LOCK_SRC = read_file(path_join($here, "media-lock.mix"))
+fn lock_op($op, $kind, $token, $info)
+  return json_parse(remote($LOCK_SRC, {op: $op, kind: $kind, token: $token, info: $info, d: $LOCK, arb: $LOCK .. ".arb"}, 90))
+end
+
+if $cmd == "stage" then
+  stage()
+  print("staged TTS and uploader in " .. $HOST .. ":" .. $BIN)
+
+elif $cmd == "preflight" then
+  stage()
+  $min = to_number($o.opts["min-free-gb"] ?? "8")
+  $token = $o.opts.token ?? $private.youtube_token
+  $res = {host: $HOST, checks: {}}
+  $ok = true
+  -- free space where runs are staged
+  $df = remote("print(trim(run_argv_must([\"df\", \"--output=avail\", \"-B1\", \"/var/tmp\"])))", {}, 60)
+  $free = to_number(trim(split($df, "\n")[1])) / (1024 * 1024 * 1024)
+  $res.checks.free_gb = {value: round($free * 10) / 10, min: $min, ok: $free >= $min}
+  -- clock: the TTS service-account JWT fails on skew
+  $t0 = time()
+  $rt = to_number(remote("print(time())", {}, 60))
+  $t1 = time()
+  $skew = abs($rt - ($t0 + $t1) / 2)
+  $res.checks.clock_skew_s = {value: round($skew * 100) / 100, max: 30, ok: $skew < 30}
+  -- TTS: token exchange and one short synthesis (cached after the first run)
+  $tts = as_user([path_join($BIN, "tts.mix"), "--text", "MixViu preflight.", "--out", "/var/tmp/adv-tts-cache/preflight.wav", "--cache", $CACHE], 120)
+  $res.checks.tts = {ok: $tts.rc == 0, detail: if $tts.rc == 0 then json_parse(trim($tts.out)) else substr(trim($tts.err), 0, 300) end}
+  -- YouTube: the token's channel
+  $who = as_user([path_join($BIN, "youtube.mix"), "whoami", "--token", $token], 120)
+  $ch = if $who.rc == 0 then json_parse(trim(split(trim($who.out), "\n")[0])) else nil end
+  $want = $o.opts.channel ?? "Net Serva"
+  $res.checks.youtube = {ok: $ch != nil and ($ch.channel_id == $want or $ch.title == $want), channel: $ch?.title, want: $want, err: if $who.rc == 0 then nil else substr(trim($who.err), 0, 300) end}
+  -- upload endpoint answers (401 without a token is the expected reply)
+  $up = remote("$r = http_get(\"https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable\", {}, {timeout: 20}); print($r.status)", {}, 60)
+  $res.checks.upload_endpoint = {status: to_number($up), ok: to_number($up) > 0 and to_number($up) < 500}
+  for $k in keys($res.checks)
+    if not $res.checks[$k].ok then $ok = false end
+  end
+  $res.ok = $ok
+  print(json_encode($res))
+  if not $ok then exit(1) end
+
+elif $cmd == "tts" then
+  if $o.opts.text == nil or $o.opts.out == nil then raise("USAGE", "tts --text T --out /abs/local.wav") end
+  $rwav = "/var/tmp/adv-tts-out/" .. uuid() .. ".wav"
+  remote("run_argv_must([\"install\", \"-d\", \"-o\", $user, \"-g\", $user, \"/var/tmp/adv-tts-out\"])", {user: $private.media_user}, 60)
+  $argv = [path_join($BIN, "tts.mix"), "--text", $o.opts.text, "--out", $rwav, "--cache", $CACHE]
+  if $o.opts.voice != nil then $argv = concat($argv, ["--voice", $o.opts.voice]) end
+  if $o.opts.rate != nil then $argv = concat($argv, ["--rate", $o.opts.rate]) end
+  $r = as_user($argv, 90)
+  if $r.rc != 0 then
+    eprint(trim($r.err))
+    exit(1)
+  end
+  $j = json_parse(trim($r.out))
+  run_argv_must(["mkdir", "-p", dirname($o.opts.out)])
+  run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $private.media_host .. ":" .. $rwav, $o.opts.out], {timeout: 120})
+  remote("run_argv([\"rm\", \"-f\", $w])", {w: $rwav}, 60)
+  $j.path = $o.opts.out
+  $j.host = $HOST
+  print(json_encode($j))
+
+elif $cmd == "upload" then
+  for $k in ["run", "token", "meta", "receipt"]
+    if $o.opts[$k] == nil then raise("USAGE", "upload needs --" .. $k) end
+  end
+  stage()
+  $run = realpath($o.opts.run)
+  $video = path_join($run, "episode.webm")
+  if not is_file($video) then raise("UPLOAD", "no " .. $video) end
+  $sha = hash_file($video, "sha256")
+  $kept = "/var/tmp/adv-render-" .. basename($run) .. "/episode.webm"
+  $up = "/var/tmp/adv-upload-" .. basename($run)
+  -- A receipt already on media desk means this run uploaded and only the pull
+  -- failed: fetch it, never upload twice.
+  if remote("print(is_file($f))", {f: $up .. "/youtube-upload.json"}, 60) == "true" then
+    run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $private.media_host .. ":" .. $up .. "/youtube-upload.json", $o.opts.receipt], {timeout: 120})
+    $r = read_json($o.opts.receipt)
+    $r.host = $HOST
+    $r.note = "receipt recovered from media_desk; not uploaded again"
+    print(json_encode($r))
+    exit(0)
+  end
+  remote("run_argv_must([\"rm\", \"-rf\", $u]); run_argv_must([\"install\", \"-d\", \"-o\", $user, \"-g\", $user, $u])", {u: $up}, 60)
+  $have = remote("print(if is_file($k) then hash_file($k, \"sha256\") else \"\" end)", {k: $kept}, 300)
+  $file = $kept
+  if $have != $sha then
+    print("media_desk has no matching render copy; pushing episode.webm")
+    scp_to([$video], $up .. "/episode.webm")
+    $file = $up .. "/episode.webm"
+  end
+  scp_to([$o.opts.meta], $up .. "/youtube.final.json")
+  remote("run_argv_must([\"chown\", \"-R\", \"media:media\", $u])", {u: $up}, 60)
+  $who = as_user([path_join($BIN, "youtube.mix"), "whoami", "--token", $o.opts.token], 120)
+  if $who.rc != 0 then
+    eprint(trim($who.err))
+    exit(1)
+  end
+  $ch = json_parse(trim(split(trim($who.out), "\n")[0]))
+  -- --channel is an id (UC…, since @mixviu 2026-12-05) or a legacy title
+  if $o.opts.channel == nil then raise("CHANNEL", "upload needs --channel") end
+  if $ch.channel_id != $o.opts.channel and $ch.title != $o.opts.channel then raise("CHANNEL", "token " .. $o.opts.token .. " is channel " .. $ch.channel_id .. " \"" .. $ch.title .. "\", not " .. $o.opts.channel .. "; upload refused") end
+  $u = as_user([path_join($BIN, "youtube.mix"), "upload", "--token", $o.opts.token, "--channel", $ch.channel_id, "--file", $file, "--meta", $up .. "/youtube.final.json", "--receipt", $up .. "/youtube-upload.json"], 3 * 3600)
+  $pulled = run_argv(["scp", "-q", "-o", "BatchMode=yes", $private.media_host .. ":" .. $up .. "/youtube-upload.json", $o.opts.receipt], {timeout: 120})
+  if $u.rc != 0 then
+    eprint(trim($u.err))
+    exit(1)
+  end
+  if $pulled.exit_code != 0 then raise("UPLOAD", "uploaded, but the receipt did not come back: " .. $up .. "/youtube-upload.json") end
+  $r = json_parse(trim($u.out))
+  $r.channel = $ch.title
+  $r.host = $HOST
+  print(json_encode($r))
+
+elif $cmd == "playlist-create" then
+  -- A playlist on the token's channel, created on media desk as media (the token
+  -- never leaves media desk). Refuses when the token is not --channel's.
+  for $k in ["token", "channel", "title"]
+    if $o.opts[$k] == nil then raise("USAGE", "playlist-create needs --" .. $k) end
+  end
+  stage()
+  $who = as_user([path_join($BIN, "youtube.mix"), "whoami", "--token", $o.opts.token], 120)
+  if $who.rc != 0 then
+    eprint(trim($who.err))
+    exit(1)
+  end
+  $ch = json_parse(trim(split(trim($who.out), "\n")[0]))
+  if $ch.channel_id != $o.opts.channel and $ch.title != $o.opts.channel then raise("CHANNEL", "token " .. $o.opts.token .. " is channel " .. $ch.channel_id .. " \"" .. $ch.title .. "\", not " .. $o.opts.channel .. "; playlist refused") end
+  $argv = [path_join($BIN, "youtube.mix"), "playlist-create", "--token", $o.opts.token, "--channel", $ch.channel_id, "--title", $o.opts.title, "--status", $o.opts.status ?? "public"]
+  if $o.opts.description != nil then $argv = concat($argv, ["--description", $o.opts.description]) end
+  $r = as_user($argv, 120)
+  if $r.rc != 0 then
+    eprint(trim($r.err))
+    exit(1)
+  end
+  $j = json_parse(trim($r.out))
+  $j.channel = $ch.title
+  print(json_encode($j))
+
+elif $cmd == "homecheck" then
+  -- media desk is the anon demo desk (Mark, 2026-11-27): a take must not start,
+  -- and an upload must not go public, while the session home holds Mark's
+  -- material (Fable: refuse on state, not on script text).
+  -- Exception (Mark, 2026-12-06, _decisions/2026-12-06-media desk-first-review.md
+  -- item 4): Claude Code runs on media desk under Mark's own account, so the operator's
+  -- .claude and .claude.json are allowed there; takes must still show no
+  -- secrets on screen. Any other home (cyclops) is still refused for them.
+  $src = "$bad = [\".ssh/keys\", \".ssh/known_hosts\", $hub_name, $secrets_tree, \".claude\", \".claude.json\", $ssh_backup]
+$claude_ok = [path_join($operator, \".claude\"), path_join($operator, \".claude.json\")]
+$found = []
+for $h in [$operator, $demo]
+  if is_dir($h) then
+    for $b in $bad
+      $hp = path_join($h, $b)
+      if exists($hp) and not contains($claude_ok, $hp) then push($found, $hp) end
+    end
+    for $k in glob(path_join($h, \".ssh/id_*\"))
+      push($found, $k)
+    end
+  end
+end
+-- 2026-11-27 (seeding the cast): the first scrub covered the home only, and
+-- Mark's material also sat in the primary desk-eval tree, which the session reads.
+-- That covered the t3-viewer's Firefox profiles (saved logins, a signed-in
+-- account), the Email app's real accounts, and a settings backup naming them.
+
+for $p in [\"var/t3-viewer\", \"home/config/email\", \"home/config/mozilla\", \"home/config/zen\"]
+  if exists(path_join($eval, $p)) then push($found, path_join($eval, $p)) end
+end
+-- desktop.previous.conf.mix: settingsd writes it on every settings change
+-- (2026-12-08: a demo that sets appearance.scheme recreates it), so refuse on
+-- its content, not its existence: the same cast-only email rule as the live
+-- file below. An unreadable backup still refuses.
+$pp = path_join($eval, \"etc/settingsd/default/desktop.previous.conf.mix\")
+if is_file($pp) then
+  try
+    for $acct in data_parse(read_file($pp)).values[\"email.accounts\"] ?? []
+      if not ends_with(lower($acct.email ?? \"\"), (\"@\" .. $mail_domain)) then push($found, \"previous settings email account \" .. ($acct.email ?? \"?\")) end
+      for $i in $acct.identities ?? []
+        if not ends_with(lower($i.address ?? \"\"), (\"@\" .. $mail_domain)) then push($found, \"previous settings email identity \" .. ($i.address ?? \"?\")) end
+      end
+    end
+  catch $e
+    push($found, $pp .. \" (unreadable)\")
+  end
+end
+if trim(run_argv([\"systemctl\", \"is-active\", \"t3-viewer@\" .. $session .. \".service\"]).stdout) == \"active\" then push($found, \"t3-viewer is active\") end
+$ff = run_argv([\"runuser\", \"-u\", $login, \"--\", \"find\", \"/home\", $eval, \"-xdev\", \"-readable\", \"(\", \"-name\", \"logins.json\", \"-o\", \"-name\", \"logins-backup.json\", \"-o\", \"-name\", \"signedInUser.json\", \")\"], {timeout: 120})
+for $l in split(trim($ff.stdout), \"\\n\")
+  if $l != \"\" then push($found, $l) end
+end
+-- The Email app may hold demo cast accounts (@mixviu.ai) only.
+$sp = path_join($eval, \"etc/settingsd/default/desktop.conf.mix\")
+if is_file($sp) then
+  $accts = data_parse(read_file($sp)).values[\"email.accounts\"] ?? []
+  for $acct in $accts
+    if not ends_with(lower($acct.email ?? \"\"), (\"@\" .. $mail_domain)) then push($found, \"email account \" .. ($acct.email ?? \"?\")) end
+    for $i in $acct.identities ?? []
+      if not ends_with(lower($i.address ?? \"\"), (\"@\" .. $mail_domain)) then push($found, \"email identity \" .. ($i.address ?? \"?\")) end
+    end
+  end
+  $ids = map($accts, fn($acct) = $acct.id)
+  $secp = path_join($eval, \"var/email/config/secrets.conf.mix\")
+  if is_file($secp) then
+    for $k in keys(data_parse(read_file($secp)).passwords ?? {})
+      if not contains($ids, $k) then push($found, \"email secret for unknown account \" .. $k) end
+    end
+  end
+end
+print(json_encode({clean: len($found) == 0, found: $found}))"
+  $r = json_parse(remote($src, {operator: $private.operator_home, demo: $private.demo_home, eval: $private.eval_root,
+    login: $private.operator_user, mail_domain: $private.cast_email_domain, session: $private.media_session,
+    hub_name: basename($private.hub_root), secrets_tree: $private.operator_secrets_dir, ssh_backup: $private.ssh_backup_name}, 60))
+  print(json_encode($r))
+  if not $r.clean then exit(1) end
+
+elif $cmd == "clean" then
+  -- after the upload receipt is home: drop the run's media desk copies
+  if $o.opts.run == nil then raise("USAGE", "clean --run DIR") end
+  $n = basename($o.opts.run)
+  print(remote("for $d in [\"/var/tmp/adv-render-\" .. $n, \"/var/tmp/adv-upload-\" .. $n]
+  run_argv([\"rm\", \"-rf\", $d])
+end
+print(\"media_desk clean \" .. $n)", {n: $n}, 300))
+
+elif $cmd == "lock" then
+  $sub = $o.rest[0] ?? "status"
+  if $sub == "status" then
+    print(json_encode(lock_op("status", "", "", {})))
+  elif $sub == "release" then
+    $which = $o.rest[1] ?? ""
+    if $which != "episode" and $which != "ship" then raise("USAGE", "lock release episode|ship") end
+    $r = lock_op("release", $which, $LTOK, {})
+    print(json_encode($r))
+    if not ($r.ok ?? false) then exit(3) end
+  elif $sub == "episode" then
+    if $o.opts.run == nil then raise("USAGE", "lock episode --run NAME") end
+    $hold = to_number($o.opts.hold ?? "21600")
+    $tries = to_number($o.opts.retries ?? "6")
+    $wait = to_number($o.opts.wait ?? "300")
+    $i = 0
+    $r = nil
+    while true
+      $r = lock_op("take", "episode", $LTOK, {kind: "episode", holder: "episode", run: $o.opts.run, token: $LTOK, until: now_s() + $hold})
+      if $r.ok or $i >= $tries then break end
+      $i = $i + 1
+      print("media_desk held by " .. json_encode($r.blocked_by) .. "; retry " .. to_string($i) .. "/" .. to_string($tries) .. " in " .. to_string($wait) .. " s")
+      sleep($wait)
+    end
+    print(json_encode($r))
+    if not $r.ok then exit(3) end
+  elif $sub == "ship" then
+    $hold = to_number($o.opts.hold ?? "3600")
+    $r = lock_op("take", "ship", $LTOK, {kind: "ship", holder: "ship", by: $o.opts.by ?? "ship", token: $LTOK, until: now_s() + $hold})
+    print(json_encode($r))
+    if not $r.ok then exit(3) end
+  else
+    raise("USAGE", "lock episode|ship|release|status")
+  end
+
+else
+  eprint("usage: media-service.mix stage|preflight|tts|upload|lock ... (see the header)")
+  exit(64)
+end

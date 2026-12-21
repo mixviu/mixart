@@ -1,0 +1,42 @@
+-- Demo: av render ceilings and progress (mixviu #294, gold 3629aec6). The
+-- same eight-second colour programme as av-render, asked for four chunks of
+-- four threads, rendered with --cpu 2 --mem 2G --progress: the receipt shows
+-- what was requested and what av actually used, and stderr carries AVP
+-- progress lines. Scratch files under /var/tmp/av-limits inside the desk,
+-- removed in cleanup. The seeded voice is TTS of a public sentence.
+{
+  id: "av-limits",
+  title: "av render: CPU and memory ceilings, with live progress",
+  covers: ["services/av", "libraries/media/audio", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  seed: {"demo/av-voice.wav": "@hub_root@/media/runs/demo/av-voice.wav"},
+  setup: [["term", "term.tab.new", {title: "av"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-rf\", \"--\", \"/var/tmp/av-limits\"]); run_argv([\"mkdir\", \"-p\", \"/var/tmp/av-limits\"]); run_argv([\"cp\", \"@hub_root@/media/runs/demo/av-voice.wav\", \"/var/tmp/av-limits/voice.wav\"])\n"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]],
+  steps: [
+    {id: "intro", say: "Yesterday av rendered a programme with whatever the machine had. Today it takes ceilings: a CPU count, a memory budget, and a progress stream for whoever is watching.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$d = \"/var/tmp/av-limits\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([\"/opt/mix/bin/av\", \"render\"]).stderr)\n"}]], hold: 1.5},
+    {id: "timeline", say: "The same three colours and a voice as yesterday. This time the timeline asks for a lot: four chunks in parallel, four threads each.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$v = [{solid: \"black\", at_s: 0, duration_s: 1}, {solid: [40, 90, 200], at_s: 1, duration_s: 3}, {solid: [230, 120, 30], at_s: 4, duration_s: 4}]\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$a = {sample_rate: 48000, channels: 2, sources: [{path: \"voice.wav\", at_s: 0.5}], master: {integrated_lufs: -14, true_peak_dbtp: -1}}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$e = {speed: 10, qp: 100, tile_cols: 1, tile_rows: 1, threads: 4, chunks: 4, keyint_s: 2}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "write_file($d .. \"/t.json\", json_encode({version: 1, duration_s: 8, video: {width: 1280, height: 720, fps: 30, segments: $v, crossfades: [{at_s: 1, duration_s: 0.5}, {at_s: 4, duration_s: 0.5}]}, audio: $a, encode: $e}))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]], hold: 1.0},
+    {id: "render", say: "Render it with a ceiling of two CPUs and two gigabytes, and ask for progress. The receipt still arrives on standard output; progress goes to standard error.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$r = run_argv([\"/opt/mix/bin/av\", \"render\", $d .. \"/t.json\", \"--out\", $d .. \"/o.webm\", \"--cpu\", \"2\", \"--mem\", \"2G\", \"--progress\"]); $j = json_parse($r.stdout); print(json_encode({rc: $r.exit_code, limits: $j.limits}))\n"}]], hold: 6.0},
+    {id: "effective", say: "Here is the point of the change. Four chunks of four threads were requested; under two CPUs av ran one chunk with two threads. It gives up parallel chunks before threads.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(\"requested \" .. json_encode($j.encode_requested))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(\"effective \" .. json_encode($j.encode_effective))\n"}]], hold: 2.0},
+    {id: "progress", say: "And the progress lines. Each starts with A V P and carries one JSON object: a stage, an event, and frame counts that only ever go up, ending with done.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$p = filter(split($r.stderr, \"\\n\"), fn($s) = starts_with($s, \"AVP \"))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "for $s in $p; $q = json_parse(substr($s, 4)); print(to_string($q.stage) .. \" \" .. to_string($q.event) .. \" \" .. to_string($q.frames_out ?? \"\") .. \" of \" .. to_string($q.frames_total ?? \"-\")); end\n"}]], hold: 2.5},
+    {id: "outro", say: "Ceilings let a busy machine share, and progress lets a service report a long render as it happens. That is exactly what the new av service on the Bus builds on.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-rf\", \"--\", \"/var/tmp/av-limits\"])\n"}],
+            ["term", "term.execute", {id: "tab.close"}]]
+}

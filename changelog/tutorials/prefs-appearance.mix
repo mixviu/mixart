@@ -1,0 +1,27 @@
+-- Lab tutorial: colour scheme and light/dark through the Appearance page.
+-- prefs.appearance.set changes the desk session look (primary desk's own settingsd
+-- store, not the shared home); the runner saves scheme and mode first and
+-- restores them after the take.
+{
+  id: "prefs-appearance",
+  title: "Colour schemes and light or dark mode",
+  covers: ["apps/prefs"],
+  apps: ["prefs"],
+  target: {app_id: "dev.mixos.prefs"},
+  max_seconds: 120,
+  restore: {read: "prefs.appearance", from: "current", write: "prefs.appearance.set", fields: ["scheme", "mode"]},
+  steps: [
+    {id: "intro", say: "Every MixViu app exposes its actions on the Bus. Here, a Mix script drives Preferences, exactly the way a menu, a key or an agent would.",
+      do: [], hold: 0.6},
+    {id: "open", say: "First, open Preferences on the Appearance page.",
+      do: [["prefs", "prefs.page.open", {page: "appearance"}]], hold: 0.8},
+    {id: "ocean", say: "The colour scheme sets the palette the whole desktop draws from. This is Ocean.",
+      do: [["prefs", "prefs.appearance.set", {scheme: "ocean"}]], hold: 1.0},
+    {id: "sunset", say: "Sunset warms everything up. The panel, the window and every app change together.",
+      do: [["prefs", "prefs.appearance.set", {scheme: "sunset"}]], hold: 1.0},
+    {id: "light", say: "Light or dark is a separate switch, so every scheme works both ways.",
+      do: [["prefs", "prefs.appearance.set", {mode: "light"}]], hold: 1.0},
+    {id: "outro", say: "A few Bus calls and no clicks: the same calls a menu, a key or an agent makes.",
+      do: [], hold: 1.0}
+  ]
+}

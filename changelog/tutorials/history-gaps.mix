@@ -1,0 +1,39 @@
+-- DO NOT RUN until _doc/TODO-media.md "Term takes type into, and close,
+-- whatever tab is active" is fixed (never recorded; same pattern as
+-- history-where, which hit a live session on 2026-11-27).
+-- Demo: the Bus history marks its own holes (mixviu #293 rows, #297/#298
+-- location, gold 42f15fc6). Reads every gap row across primary desk's history files,
+-- in time order, then sums the last 5000 rows by outcome and command.
+-- Read-only; every name shown is a local primary desk service or path. Probed on
+-- primary desk 2026-11-27 (runs/2026-11-26/tools/probe3.mix): the 26 Nov 02:15 UTC
+-- observer_closed/logger_start pair is gold 42f15fc6's primary desk install.
+{
+  id: "history-gaps",
+  title: "Bus history: where the record has holes",
+  covers: ["services/noded", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "gaps"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]],
+  steps: [
+    {id: "find", say: "A history is only useful if it says where it has holes. Ask the broker for the path again, then pull every gap row out of every file.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send log log.props.get body={} timeout=5\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$p = $result.config.log_path; $files = sort(glob(dirname($p) .. \"/*.jsonl\"))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$gaps = map(split(trim(run_argv(concat([\"grep\", \"-h\", \"\\\"kind\\\":\\\"gap\\\"\"], $files)).stdout), \"\\n\"), fn($l) = json_parse($l))\n"}]], hold: 1.0},
+    {id: "list", say: "In time order: when, why, and since when. A logger start says the last row it found before it began again.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "for $r in sort_by($gaps, fn($r) = $r.ts_utc); print(slice($r.ts_utc, 0, 19) .. \"  \" .. $r.reason .. \"  \" .. ($r.since_last ?? \"-\")); end\n"}]], hold: 2.5},
+    {id: "restart", say: "Look at the twenty-sixth, just after two fifteen U T C. That's yesterday's gold install restarting the broker: observer closed, then logger start, pointing straight back to it. The hole is under two seconds, and the file says so.",
+      do: [], hold: 2.0},
+    {id: "outcome", say: "Now the last five thousand rows, by outcome. Most messages were delivered; the broker handled some itself, and a few were rejected.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$rows = map(split(trim(run_argv([\"tail\", \"-n\", \"5000\", $p]).stdout), \"\\n\"), fn($l) = json_parse($l))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$o = group_by($rows, fn($r) = $r.outcome ?? $r.kind); print(json_encode(map(keys($o), fn($k) = $k .. \" \" .. len($o[$k]))))\n"}]], hold: 2.0},
+    {id: "top", say: "And the busiest commands: property change notices lead, then topic publishes and the shell's scene and window traffic.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$c = group_by($rows, fn($r) = $r.command ?? \"-\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "for $k in slice(sort_by(keys($c), fn($k) = 0 - len($c[$k])), 0, 5); print(len($c[$k]) .. \"  \" .. $k); end\n"}]], hold: 2.5},
+    {id: "outro", say: "Rows, not prose: the history can be asked questions, and it's honest about what it missed.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.execute", {id: "tab.close"}]]
+}

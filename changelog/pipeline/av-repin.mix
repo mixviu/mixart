@@ -1,0 +1,182 @@
+-- av-repin.mix: move the nightly av pin from the build-only branch
+-- av-pin-514-518 (av-757abe18 = #518 chapters + #514 opus clamp) to an av built
+-- from mixviu main, once both PRs are merged. Mark, 2026-12-06: "let me know when
+-- the pin moves"; it runs unattended from a transient user timer on primary desk
+-- (av-repin.timer) because no session lives long enough to wait for the batch.
+--   mix av-repin.mix [--dry-run [--ref SHA]] [--last]
+-- Each run either finishes (pin moved, or already on a main build) or exits 0
+-- with a reason and leaves the timer to try again. --last: the final scheduled
+-- try; a run that still cannot move the pin sends an urgent notice.
+-- Steps: both PRs merged into main -> media desk idle (episode lock taken for the
+-- run) -> release av from origin/main on CBC -> copy to media desk's pin dir ->
+-- byte-identity re-measure on the two held nights (same sha256 as the 46849c6e
+-- renders, so compare-av 8/8 and the framemd5 oracle carry over) -> move
+-- av_binary/av_sha256 in the private config, journal -> delete the
+-- build-only branch -> notify Mark -> stop the timer.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {"dry-run": {}, last: {}, ref: {arg: true}})
+$hub = $private.hub_root
+$repo = $private.source_root
+$pipe = dirname(script_path())
+$conf = $cli.path
+$state = path_join($hub, "_var/av-repin")
+$mix = "/opt/mix/bin/mix"
+$dry = $o.opts["dry-run"] ?? false
+$last = $o.opts.last ?? false
+$PRS = [514, 518]
+$BRANCH = "av-pin-514-518"
+$NIGHTS = ["20261124", "20261126"]
+run_argv(["mkdir", "-p", $state])
+
+fn say($m)
+  print(date_format(time(), "%H:%M:%S") .. " av-repin: " .. $m)
+end
+fn notify($title, $body, $urgent)
+  $a = if $urgent then [$mix, path_join($hub, "_bin/notify.mix"), "--urgent", $title, $body] else [$mix, path_join($hub, "_bin/notify.mix"), $title, $body] end
+  run_argv($a, {timeout: 60})
+end
+fn stop_timer()
+  if not $dry then run_argv(["systemctl", "--user", "stop", "av-repin.timer", "av-repin-last.timer"], {timeout: 30}) end
+end
+-- Not yet: retry on the next tick, or tell Mark on the last one.
+fn later($why)
+  say("not yet: " .. $why)
+  if $last then
+    notify("av pin NOT moved", $why .. " (last scheduled try; the nightly keeps av-757abe18 from " .. $BRANCH .. ", which is fine; rerun av-repin.mix by hand)", true)
+    stop_timer()
+  end
+  exit(0)
+end
+
+if is_file(path_join($state, "done.json")) then
+  say("already done: " .. trim(read_file(path_join($state, "done.json"))))
+  stop_timer()
+  exit(0)
+end
+
+-- 1. both PRs merged into main
+run_argv_must(["git", "-C", $repo, "fetch", "-q", "origin", "main"], {timeout: 300})
+$main = trim(run_argv_must(["git", "-C", $repo, "rev-parse", "origin/main"]))
+-- --ref SHA (with --dry-run only): rehearse every step against another commit
+if $o.opts.ref != nil then
+  if not $dry then raise("USAGE", "--ref is for --dry-run rehearsals only") end
+  $main = trim(run_argv_must(["git", "-C", $repo, "rev-parse", $o.opts.ref]))
+end
+-- Nightly batches squash, and folded PRs end CLOSED (a reverted one is still
+-- named in the batch body), so neither PR state nor the log proves the code
+-- is in main. Check main's tree for each PR's own code instead.
+$MARKERS = [
+  {pr: 514, text: "low_pitch_prefilter_stays_in_bitstream_range", path: "libraries/media/opus"},
+  {pr: 518, text: "Write optional chapters once, after Tracks", path: "libraries/media/webm"}
+]
+for $m in $MARKERS
+  if run_argv(["git", "-C", $repo, "grep", "-q", "-F", $m.text, $main, "--", $m.path]).exit_code != 0 then later("#" .. to_string($m.pr) .. " is not in origin/main " .. substr($main, 0, 10) .. " yet") end
+end
+say("main " .. substr($main, 0, 10) .. " has #514 and #518")
+
+-- 2. media desk idle: take the episode lock for this run (the nightly is done by now;
+-- if it still holds media desk, try again later rather than wait)
+$tok = "av-repin-" .. to_string(floor(time()))
+$d7m = path_join($pipe, "media-service.mix")
+if not $dry then
+  $lk = run_argv([$mix, $d7m, "lock", "episode", "--run", "av-repin", "--hold", "7200", "--retries", "0", "--lock-token", $tok], {timeout: 120})
+  if $lk.exit_code != 0 then later("media_desk is busy (" .. substr(trim($lk.stdout .. " " .. $lk.stderr), 0, 200) .. ")") end
+end
+fn release()
+  if not $dry then run_argv([$mix, $d7m, "lock", "release", "episode", "--lock-token", $tok], {timeout: 120}) end
+end
+fn fail($why)
+  release()
+  say("FAILED: " .. $why)
+  notify("av pin NOT moved", $why .. " (nightly stays on av-757abe18; see the hub av-repin state)", true)
+  stop_timer()
+  exit(1)
+end
+
+-- 3. release av from main on CBC
+fn cbc($cmd)
+  $r = run_argv(concat([$mix, path_join($hub, "_bin/cbc-build.mix"), "--worker", "any", "--commit", $main, "--"], $cmd), {timeout: 3600})
+  $m = re_find($r.stdout .. "\n" .. $r.stderr, "BUILD_RC=(\\d+) job=(\\S+) worker=(\\S+) log=(\\S+)")
+  if len($m) == 0 then fail("cbc-build printed no BUILD_RC line") end
+  $g = $m[len($m) - 1].groups
+  return {rc: to_number($g[0]), job: $g[1], worker: $g[2], log: $g[3]}
+end
+$b = cbc(["cargo", "build", "--release", "-p", "av"])
+if $b.rc == 75 then
+  release()
+  later("CBC did not run the build (75)")
+end
+if $b.rc != 0 then fail("av release build failed: BUILD_RC=" .. to_string($b.rc) .. " " .. $b.log) end
+-- the binary path on that worker, from a job on the same worker and commit
+$w = run_argv(concat([$mix, path_join($hub, "_bin/cbc-build.mix"), "--worker", $b.worker, "--commit", $main, "--"], ["realpath", "target/release/av"]), {timeout: 1800})
+$pm = re_find($w.stdout .. "\n" .. $w.stderr, "log=(\\S+)")
+if len($pm) == 0 then fail("no log from the realpath job") end
+$binpath = trim(split(trim(read_file($pm[len($pm) - 1].groups[0])), "\n")[0])
+if not ends_with($binpath, "/target/release/av") then fail("unexpected av path on " .. $b.worker .. ": " .. $binpath) end
+$local = path_join($state, "av-" .. substr($main, 0, 10))
+run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $b.worker .. ":" .. $binpath, $local], {timeout: 600})
+$sha = hash_file($local, "sha256")
+$name = "av-" .. substr($sha, 0, 8)
+$pin = "/var/tmp/adv-av-pinned/" .. $name
+say("built " .. $name .. " on " .. $b.worker .. " (job " .. $b.job .. ")")
+
+-- 4. copy to media desk and 5. byte-identity re-measure
+run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $local, $private.media_host .. ":" .. $pin], {timeout: 600})
+$src = "run_argv_must([\"chmod\", \"0755\", $pin])
+if hash_file($pin, \"sha256\") != $sha then raise(\"PIN\", \"copied av sha mismatch\") end
+$rows = []
+for $n in $nights
+  $dir = \"/var/tmp/adv-render-adv-av-\" .. $n .. \"-46849c6e\"
+  $want = hash_file($dir .. \"/episode.webm\", \"sha256\")
+  $o = \"/var/tmp/adv-av-repin-\" .. $n .. \".webm\"
+  $t0 = monotonic()
+  $r = run_argv([\"systemd-run\", \"--wait\", \"--pipe\", \"--collect\", \"--uid=\" .. $uid, \"--gid=\" .. $gid, \"-p\", \"MemoryMax=14G\", \"-E\", \"HOME=\" .. $home,
+    $pin, \"render\", $dir .. \"/av/timeline.json\", \"--out\", $o, \"--cpu\", \"4\", \"--mem\", \"14G\"], {timeout: 5400})
+  $got = if is_file($o) then hash_file($o, \"sha256\") else \"\" end
+  push($rows, {night: $n, rc: $r.exit_code, seconds: monotonic() - $t0, want: $want, got: $got, identical: $got == $want})
+  if is_file($o) then run_argv([\"rm\", \"-f\", $o]) end
+end
+print(json_encode($rows))"
+$res = ssh_mix($private.media_host, $src, {mix_bin: "/opt/mix/bin/mix", timeout: 11000, bindings: {pin: $pin, sha: $sha, nights: $NIGHTS, uid: $private.session_uid, gid: $private.session_gid, home: $private.operator_home}})
+if $res.exit_code != 0 then fail("re-measure on media_desk failed: " .. substr(trim($res.stderr), 0, 300)) end
+$rows = json_parse(trim($res.stdout))
+$receipt = {date: date_format(time(), "%Y-%m-%d %H:%M"), main: $main, av: $pin, sha256: $sha, cbc_job: $b.job, worker: $b.worker, rows: $rows}
+write_file(path_join($state, "identity-" .. substr($sha, 0, 8) .. ".json"), json_encode($receipt, true))
+for $r in $rows
+  say($r.night .. " identical=" .. to_string($r.identical) .. " in " .. to_string(round($r.seconds)) .. " s")
+end
+if len(filter($rows, fn($r) = not $r.identical)) > 0 then fail("main's av " .. $name .. " is not byte-identical to the pinned renders (" .. json_encode($rows) .. ")") end
+release()
+
+if $dry then
+  say("dry run: would pin " .. $pin .. " (" .. $sha .. ")")
+  exit(0)
+end
+
+-- 6. Move the private pin and journal the measured identity.
+$c = read_file($conf)
+$oldav = re_find($c, "(?m)^  av_binary: \"([^\"]+)\",$")
+$oldsha = re_find($c, "(?m)^  av_sha256: \"([0-9a-f]{64})\",$")
+if len($oldav) != 1 or len($oldsha) != 1 then fail("could not find exactly one av_binary/av_sha256 line in the private config") end
+$note = "  -- " .. date_format(time(), "%Y-%m-%d %H:%M") .. " (av-repin.mix, Mark: pin on a main build once #514 and #518\n" ..
+  "  -- merged): release av from main " .. substr($main, 0, 10) .. " (CBC " .. $b.job .. "), byte-identical to the\n" ..
+  "  -- 46849c6e renders on both held nights; receipt _var/av-repin/identity-" .. substr($sha, 0, 8) .. ".json.\n" ..
+  "  -- Previous pin: " .. $oldav[0].groups[0] .. ",\n  -- " .. $oldsha[0].groups[0] .. ".\n"
+$c = replace($c, $oldav[0].match, $note .. "  av_binary: \"" .. $pin .. "\",")
+$c = replace($c, $oldsha[0].match, "  av_sha256: \"" .. $sha .. "\",")
+write_atomic($conf, $c, {durability: "file"})
+if load_data($conf).av_binary != $pin then fail("private config did not load back with the new pin") end
+$jp = path_join($hub, "_journal/" .. date_format(time(), "%Y-%m-%d") .. ".md")
+$line = "- **" .. date_format(time(), "%H:%M") .. " (av-repin.mix):** nightly av pin " .. $oldav[0].groups[0] .. " -> " .. $pin .. ", release av from main " .. substr($main, 0, 10) .. " (#514 + #518 merged), byte-identical on both held nights. Build-only branch " .. $BRANCH .. " deleted.\n"
+write_file($jp, (if is_file($jp) then read_file($jp) else "# " .. date_format(time(), "%Y-%m-%d") .. "\n\n" end) .. $line)
+
+-- 7. the build-only branch is no longer needed
+run_argv(["git", "-C", $repo, "push", "-q", "origin", "--delete", $BRANCH], {timeout: 120})
+run_argv(["git", "-C", $repo, "branch", "-D", $BRANCH])
+
+write_file(path_join($state, "done.json"), json_encode({pin: $pin, sha256: $sha, main: $main, at: date_format(time(), "%Y-%m-%d %H:%M")}))
+say("pin moved to " .. $pin)
+notify("av pin moved", "Nightly av is now " .. $name .. ", built from main " .. substr($main, 0, 10) .. " (#514 + #518). Byte-identical on both held nights; build-only branch deleted.", false)
+stop_timer()

@@ -1,0 +1,128 @@
+-- Episode 2026-11-13: running order (see media/pipeline/build.mix).
+[
+  {
+    "kind": "deck",
+    "scenes": [
+      {
+        "beats": [
+          "MixViu daily, for Friday the thirteenth of November."
+        ],
+        "s": "brand"
+      },
+      {
+        "beats": [
+          "Part one: the changelog."
+        ],
+        "s": "topic-changelog"
+      },
+      {
+        "beats": [
+          "This is the MixViu changelog for Friday the thirteenth of November. Twelve pull requests merged to main today.",
+          "One changes the compositor, nine fix or improve apps, and two make the merge gate more trustworthy. Together they touch a hundred and fifteen files.",
+          "Most of them started the same way. A tutorial take on the test desk showed a bug, and the bug was fixed the same day."
+        ],
+        "s": "intro"
+      },
+      {
+        "beats": [
+          "Start with the compositor. Until today, a desk on a console you weren't looking at simply waited. viud would not open its socket, start any clients, or join the Bus until you switched to it.",
+          "Now it starts straight away and renders offscreen, at 4K by default. Switch to it and it takes over the display with the same renderer. Switch away and it goes back to offscreen, keeping every window.",
+          "That is what made today's videos possible. Every frame in the tutorials was captured from a desk nobody was looking at."
+        ],
+        "s": "s99"
+      },
+      {
+        "beats": [
+          "In Preferences, switching the session to light mode repainted the title band but left the body dark, as you can see here.",
+          "The cause was a cache. The page decided whether to rebuild its palette from a key holding readiness, density and roundness, but no colours. Changing the mode left the key the same, so the old dark palette stayed.",
+          "The fix removes the cache and derives the palette from the installed theme on every frame. The search placeholder and the panel icons got their contrast fixed as well."
+        ],
+        "s": "s98"
+      },
+      {
+        "beats": [
+          "The editor kept a failed activation notice on screen for a whole session, even though everything worked, and long status text ran underneath the other fields.",
+          "A show request arrived before the compositor had registered. The worker raised an error, and the notice never cleared. Now the editor, the terminal, Preferences and the shared window library check first, and answer cleanly: not shown, compositor unavailable.",
+          "A later request simply works. The shared status bar now lays its fields out so they can't overlap, and a notice clears when its job finishes."
+        ],
+        "s": "s100"
+      },
+      {
+        "beats": [
+          "In DOpus, the window title repeated the path already shown above each pane, and selecting a file told you nothing about it.",
+          "Now the info line follows the active pane's selection. One item shows its name, kind and size. Several show a count and a total. The title is just MixViu DOpus, and agents can choose the active pane with two new actions.",
+          "A follow-up from the reviews tightened the edges. Symbolic links no longer add bogus sizes, dot files have no extension, and the selection is held in a map, with a benchmark for selecting two thousand rows."
+        ],
+        "s": "s102"
+      },
+      {
+        "beats": [
+          "The terminal written in Mix is now simply term. Its launcher used to register a different Bus service from the commands its own help described.",
+          "Now the service, the commands, the launcher and the app id all agree. The original Rust terminal keeps its place as a frozen reference, called term R S."
+        ],
+        "s": "s103"
+      },
+      {
+        "beats": [
+          "Splitting a terminal makes each pane narrower, so long lines wrap. The extra rows pushed your first line off the top and into history, even with empty rows below the prompt.",
+          "The reflow now uses those spare rows first, and text only moves into history when the screen really is full. The fix lives in the vendored Rio grid code, marked clearly as a local patch."
+        ],
+        "s": "s106"
+      },
+      {
+        "beats": [
+          "Email's message list used your time zone, but the reader forced UTC. Here on the Gold Coast, the same message read ten hours apart.",
+          "Every date you read now comes from one local-date helper: the reader, replies, forwards and printing. What goes over the wire stays in UTC.",
+          "The date column also measures the real values in both fonts, instead of guessing from four samples, and caches the result, so an unchanged frame does no extra layout work."
+        ],
+        "s": "s105"
+      },
+      {
+        "beats": [
+          "In Monitor, asking for CPU in reverse order put the busiest process last, and selecting process one enabled End task.",
+          "Reverse now means descending on every column, with an arrow to match, and header clicks and Bus calls share one code path. End task is refused for process one, for Monitor and its parents, and for other people's processes."
+        ],
+        "s": "s108"
+      },
+      {
+        "beats": [
+          "The follow-up goes further. Ending the compositor from Monitor would take down the whole desk, so session services are now protected, while the apps you launched can still be ended.",
+          "A process is protected when its parent is process one and its control group ends in a session unit for this desk, such as viud at four. If Monitor can't tell which desk it's on, it protects every session unit, never none.",
+          "Every route goes through the same check, read fresh from proc at the moment of signalling: the button, the menu, the shortcut and the Bus command. Each one is refused as protected, with instructions for restarting the desk properly."
+        ],
+        "s": "s113"
+      },
+      {
+        "beats": [
+          "Last, the merge gate. The test pool runs eight test binaries at once, and that load kept exposing timing races in tests unrelated to the change under review. Each one cost a full re-run, about nine of them today.",
+          "Now the gate may re-run one failed binary, once, on its own. If it passes, it's recorded as flaky and briefed for a fix the same day. It never retries tests in code the change touches, and the runs after a merge stay strict.",
+          "The first fix from that flake ledger is in too. A send-deadline test could see a Control C flag that another test set on purpose. It now holds the same lock as those tests."
+        ],
+        "s": "s96"
+      },
+      {
+        "beats": [
+          "Six of today's changes are already in the gold build on the test desks, and the other six ship with the next one. Waiting in the queue: screen recording as a compositor command, per-app light and dark mode, safe upgrades of scene copies, and two more flake fixes.",
+          "That's the changelog. Next, a live demo."
+        ],
+        "s": "outro"
+      }
+    ]
+  },
+  {
+    "kind": "deck",
+    "scenes": [
+      {
+        "beats": [
+          "Part two: a live demo. Markdown notes in the editor, with every step sent over the Bus."
+        ],
+        "s": "topic-demo"
+      }
+    ]
+  },
+  {
+    "kind": "clip",
+    "path": "takes/ced-markdown-3/take.mp4",
+    "title": "demo: ced Markdown notes"
+  }
+]

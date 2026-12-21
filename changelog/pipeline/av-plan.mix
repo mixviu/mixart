@@ -1,0 +1,287 @@
+-- Editorial policy for render-av.mix. No recording, encoding or uploads here.
+fn need($ok, $why)
+  if not $ok then raise("AV_PLAN", $why) end
+end
+fn frames($seconds) = floor($seconds * 30 + 0.001)
+fn u32($b, $p) = $b[$p] + $b[$p+1]*256 + $b[$p+2]*65536 + $b[$p+3]*16777216
+fn le32($n) = buffer([ $n % 256, floor($n/256) % 256, floor($n/65536) % 256, floor($n/16777216) % 256 ])
+
+-- Pad BEFORE resampling so source-local fades describe the mixed scene's
+-- envelope, including silence. Fading an unpadded voice would fade speech at
+-- every beat. This is container editing, never a second audio DSP path.
+fn padded_wav($path, $out, $at, $seconds)
+  $b = read_file_bytes($path,32*1024*1024+1)
+  need(len($b)>=44 and len($b)<=32*1024*1024,$path .. ": narration WAV must be 44 bytes..32 MiB")
+  need(deep_eq(slice($b,0,4), freeze(buffer("RIFF"))) and deep_eq(slice($b,8,12), freeze(buffer("WAVE"))), $path .. ": RIFF WAV required")
+  need(u32($b,4)+8 == len($b), $path .. ": RIFF length")
+  $p = 12
+  $fmt = nil
+  $pcm = nil
+  while $p + 8 <= len($b)
+    $n = u32($b,$p+4)
+    need($p+8+$n <= len($b), $path .. ": truncated chunk")
+    if deep_eq(slice($b,$p,$p+4), freeze(buffer("fmt "))) then
+      need($fmt==nil and $pcm==nil,$path .. ": duplicate/late fmt")
+      $fmt = slice($b,$p+8,$p+8+$n)
+    end
+    if deep_eq(slice($b,$p,$p+4), freeze(buffer("data"))) then
+      need($fmt!=nil and $pcm==nil,$path .. ": duplicate/early data")
+      $pcm = slice($b,$p+8,$p+8+$n)
+    end
+    $p = $p+8+$n+($n%2)
+  end
+  need($p==len($b) and $fmt != nil and $pcm != nil, $path .. ": missing fmt/data or chunk padding")
+  need(len($fmt)>=16,$path .. ": short fmt")
+  $rate = u32($fmt,4)
+  $align = $fmt[12]+256*$fmt[13]
+  $bits = $fmt[14]+256*$fmt[15]
+  $channels = $fmt[2]+256*$fmt[3]
+  need($fmt[1]==0 and (($fmt[0]==1 and contains([16,24,32],$bits)) or ($fmt[0]==3 and $bits==32)) and contains([1,2],$channels) and $rate>0 and $align==$channels*$bits/8 and len($pcm)%$align==0, $path .. ": mono/stereo PCM16/24/32 or float32 WAV required")
+  $n = round($seconds*$rate)*$align
+  need($n<=512*1024*1024,$path .. ": padded narration exceeds 512 MiB")
+  $lead = round($at*$rate)*$align
+  need($lead >= 0 and $lead <= $n, $path .. ": narration outside scene")
+  $data = buffer($lead)
+  buffer_push($data, slice($pcm,0,min(len($pcm),$n-$lead)))
+  buffer_push($data, buffer($n-len($data)))
+  $body = buffer(["WAVEfmt ",le32(len($fmt)),$fmt])
+  if len($fmt)%2 == 1 then buffer_push($body,0) end
+  buffer_push($body,"data",le32($n),$data)
+  if $n%2 == 1 then buffer_push($body,0) end
+  write_file($out,buffer(["RIFF",le32(len($body)),$body]))
+end
+
+fn take_audio($dir, $at_markers)
+  $steps = read_jsonl(path_join($dir,"actions.jsonl"))
+  $narr = read_json(path_join($dir,"narration.json"))
+  $voices = []
+  $t = 0
+  for $s in $steps
+    $at = if $at_markers then round((if $s.marker != nil then $s.marker.t_us else $s.t_us end)/1000)/1000 else $t end
+    $w = $narr[$s.step]
+    if $w != nil and $w.seconds > 0 then
+      $local = path_join($dir,basename($w.wav))
+      push($voices,{path: if is_file($local) then $local else $w.wav end, at: $at})
+    end
+    $t = $t+$s.hold_s
+  end
+  return {voices:$voices, steps:$steps, seconds:$t}
+end
+
+-- Programme fades are the executor's video.fade_in_s/fade_out_s (av #286):
+-- a frame-based envelope on the composed picture, after crossfades, with
+-- black inclusive endpoints. Content is never shifted, so content/audio sync
+-- is untouched and cuts may fall inside either fade.
+fn programme_video($segments, $fades, $seconds)
+  need(len($segments)>0 and $seconds>1.6,"programme too short for endpoint fades")
+  need($segments[0].at_s==0,"first content must start at zero")
+  $end = 0
+  $segment_index = 0
+  for $fade in $fades
+    need(round($fade.at_s*30)>=$end,"scene/part crossfades overlap")
+    $end = round(($fade.at_s+$fade.duration_s)*30)
+    while $segment_index<len($segments) and round($segments[$segment_index].at_s*30)<round($fade.at_s*30)
+      $segment_index = $segment_index+1
+    end
+    need($segment_index<len($segments) and round($segments[$segment_index].at_s*30)==round($fade.at_s*30),"fade has no incoming segment")
+    if $segment_index+1<len($segments) then
+      need(round($segments[$segment_index+1].at_s*30)>=$end,"content cut inside crossfade at " .. to_string($fade.at_s) .. ": AV crossfade_third_segment")
+    end
+  end
+  return {segments:$segments,crossfades:$fades,fade_in_s:0.6,fade_out_s:1,content_to_audio_offset_change_s:0}
+end
+
+fn plan_run($run, $avdir, $mixd, $cores)
+  mkdir($avdir,{parents:true})
+  $plan = load_data(path_join($run,"episode.mix"))
+  need(len($plan)>0,"empty episode")
+  $segments = []
+  $fades = []
+  $sources = []
+  $chapters = []
+  $summary = []
+  $total = 0
+  $k = 0
+  for $part in $plan
+    $name = $part.title ?? ("part " .. to_string($k))
+    if $part.kind == "clip" and $part.title == nil then $name = basename($part.path ?? $part.take) end
+    $scenes = []
+    if $part.kind == "deck" or $part.kind == "sting" then
+      need($part.native ?? false, $name .. ": Chrome deck refused; native:true required")
+      $dir = path_join($run,"native-" .. to_string($k))
+      $rec = read_json(path_join($dir,"record.json"))
+      need($rec.error == nil,$name .. ": recording failed")
+      $vfl = path_join($dir,"video.vfl")
+      run_argv_must([$mixd,"vfl","verify",$vfl],{timeout:300})
+      $dest = "part-" .. to_string($k) .. ".vfl"
+      run_argv_must(["cp","-a",$vfl,path_join($avdir,$dest)])
+      $jobs = read_json(path_join($dir,"job.json")).scenes
+      $wanted = if $part.kind == "sting" then ["sting"] else map($part.scenes,fn($s)=$s.s) end
+      for $id in $wanted
+        $matches = filter($jobs,fn($s)=$s.s==$id)
+        need(len($matches)==1,$name .. ": missing/duplicate job scene " .. $id)
+        $sc = $matches[0]
+        $markers = filter($rec.scenes,fn($m)=$m.s == $sc.s)
+        need(len($markers)==1,$name .. ": missing/duplicate marker " .. $sc.s)
+        $voices = []
+        for $i in range(0,len($sc.wavs)-1)
+          $w = $sc.wavs[$i]
+          $local = path_join(path_join($run,"tts"),basename($w.path))
+          push($voices,{path:if is_file($local) then $local else $w.path end, at:round($sc.starts[$i]*1000)/1000})
+        end
+        push($scenes,{s:if $part.kind == "sting" then "intro" else $sc.s end, path:$dest, from_slot:round($markers[0].marker.t_us*30/1000000), frames:frames($sc.seconds), voices:$voices})
+      end
+    elif $part.kind == "clip" then
+      $dir = $part.take ?? dirname($part.path)
+      if not starts_with($dir,"/") then $dir = path_join($run,$dir) end
+      need(is_file(path_join($dir,"take.json")) and is_file(path_join($dir,"actions.jsonl")) and is_file(path_join($dir,"narration.json")),$name .. ": missing take.json/actions.jsonl/narration.json in " .. $dir)
+      $vfl = path_join($dir,"video.vfl")
+      $verified = false
+      if is_dir($vfl) then $verified = run_argv([$mixd,"vfl","verify",$vfl],{timeout:300}).ok end
+      if $verified then
+        $a = take_audio($dir,true)
+        $rec = read_json(path_join($dir,"take.json"))
+        need($rec.ok,$name .. ": failed take")
+        $man = read_json(path_join($vfl,"manifest.json"))
+        $dest = "part-" .. to_string($k) .. ".vfl"
+        run_argv_must(["cp","-a",$vfl,path_join($avdir,$dest)])
+        need($man.fps == 30,$name .. ": VFL must be 30 fps")
+        -- assemble's narration timeline pads to its last source, but the
+        -- normalised clip follows the take's recorded frame duration.
+        $nf = frames($rec.record_final.duration_us/1000000)
+        push($scenes,{s:$name,path:$dest,from_slot:0,frames:$nf,voices:$a.voices})
+      else
+        $a = take_audio($dir,false)
+        $have = len($a.steps)>0 and all($a.steps,fn($s)=$s.still != nil and (is_file(path_join($dir,basename($s.still))) or is_file($s.still)))
+        need($have,$name .. ": neither verified video.vfl nor complete per-step stills")
+        $stills = []
+        $slot = 0
+        $t = 0
+        for $s in $a.steps
+          $local = path_join($dir,basename($s.still))
+          $src = if is_file($local) then $local else $s.still end
+          $dest = "part-" .. to_string($k) .. "-step-" .. to_string(len($stills)) .. ".png"
+          run_argv_must(["cp",$src,path_join($avdir,$dest)])
+          $t = $t+$s.hold_s
+          $end = round($t*30)
+          need($end>$slot,$name .. ": still hold shorter than one frame")
+          push($stills,{still:$dest,slot:$slot,frames:$end-$slot})
+          $slot = $end
+        end
+        push($scenes,{s:$name,stills:$stills,frames:$slot,voices:$a.voices})
+      end
+    else
+      raise("AV_PART",$name .. ": unknown kind " .. $part.kind)
+    end
+    need(len($scenes)>0,$name .. ": no scenes")
+    $part_start = $total
+    $j = 0
+    for $sc in $scenes
+      $incoming = if $k == 0 and $j == 0 then 0 else 18 end
+      $outgoing = if $k == len($plan)-1 and $j == len($scenes)-1 then 0 else 18 end
+      need($sc.frames > $incoming+$outgoing,$name .. ": scene shorter than crossfades")
+      $at = $total/30
+      if $sc.stills != nil then
+        for $st in $sc.stills
+          push($segments,{still:$st.still,at_s:$at+$st.slot/30,duration_s:$st.frames/30})
+        end
+      else
+        push($segments,{path:$sc.path,from_slot:$sc.from_slot,to_slot:$sc.from_slot+$sc.frames,at_s:$at})
+      end
+      if $incoming>0 then push($fades,{at_s:$at,duration_s:0.6}) end
+      push($chapters,{t:round($at),s:$sc.s})
+      for $v in $sc.voices
+        $wav = "voice-" .. to_string(len($sources)) .. ".wav"
+        padded_wav($v.path,path_join($avdir,$wav),$v.at,$sc.frames/30)
+        push($sources,{path:$wav,at_s:$at,from_s:0,to_s:$sc.frames/30,fade_in_s:$incoming/30,fade_out_s:$outgoing/30})
+      end
+      $total = $total+$sc.frames-$outgoing
+      need($total<=10800*30,"programme exceeds three hours")
+      $j = $j+1
+    end
+    push($summary,{part:$k,kind:$part.kind,start_s:$part_start/30,scenes:len($scenes)})
+    $k = $k+1
+  end
+  $video = programme_video($segments,$fades,$total/30)
+  $requested_chunks = max(1,floor($cores/8))
+  -- At 4K the executor's per-chunk encoder + PNG decode allowance exceeds
+  -- 4 GiB. Two chunks would fail its documented 8 GiB admission budget.
+  $has_stills = any($segments,fn($s)=$s.still != nil)
+  $memory_chunk_cap = if $has_stills then 1 else 2 end
+  $chunks = min($requested_chunks,$memory_chunk_cap)
+  return {timeline:{version:1,duration_s:$total/30,video:{width:3840,height:2160,fps:30,segments:$video.segments,crossfades:$video.crossfades,fade_in_s:$video.fade_in_s,fade_out_s:$video.fade_out_s},audio:{sample_rate:48000,channels:2,sources:$sources,master:{integrated_lufs:-14,true_peak_dbtp:-1}},encode:{qp:100,keyint_s:60,chunks:$chunks,threads:8,speed:10,tile_cols:4,tile_rows:4}},chapters:$chapters,parts:$summary,missing_endpoint_fades:false,encode_policy:{requested_chunks:$requested_chunks,memory_chunk_cap:$memory_chunk_cap,stills_memory_cap:$has_stills},programme_fades:{mode:"executor",in_seconds:$video.fade_in_s,out_seconds:$video.fade_out_s,content_to_audio_offset_change_s:$video.content_to_audio_offset_change_s,audio_faded:false}}
+end
+
+fn verify_probe($p, $seconds, $kind = "webm")
+  need(contains(["webm", "mp4"], $kind), "expected webm or mp4 output kind")
+  $video_codec = if $kind == "mp4" then "V_MPEG4/ISO/AVC" else "V_AV1" end
+  $audio_codec = if $kind == "mp4" then "A_AAC" else "A_OPUS" end
+  $v = filter($p.tracks,fn($t)=$t.codec == $video_codec)
+  $a = filter($p.tracks,fn($t)=$t.codec == $audio_codec)
+  need(len($v)==1 and $v[0].width==3840 and $v[0].height==2160,"expected one 3840x2160 " .. $video_codec .. " track")
+  need(len($a)==1 and $a[0].sample_rate==48000 and $a[0].channels==2,"expected 48 kHz stereo " .. $audio_codec)
+  need(abs($p.duration-$seconds)<=1/30 and $p.frames==round($seconds*30),"duration/frame count mismatch")
+  -- Check full decoded frame count / duration independently of the nominal
+  -- rate field (#279 inferred 30.303 from its first 33 ms block; #284 fixes it).
+  need(abs($p.frames/$p.duration-30)<0.001,"expected 30 fps")
+end
+-- Chapters: the run's youtube.json description lists them as "m:ss Title" lines
+-- (the same list YouTube shows). The nightly tidies that list instead of failing:
+-- first at 0:00, ascending, each at least 10 s (a shorter one is dropped and the
+-- earlier kept), none in the last 10 s, and fewer than 3 means no chapters at all
+-- (YouTube's rules). render-av.mix embeds the tidied list; episode.mix writes the
+-- same list back into the description before upload, so file and YouTube agree.
+fn chapter_lines($desc)
+  $out = []
+  for $m in re_find(to_string($desc ?? ""),"(?m)^(\\d+(?::\\d\\d){1,2})[ \\t]+(.+?)[ \\t]*$")
+    $secs = 0
+    for $p in split($m.groups[0],":")
+      $secs = $secs*60+to_number($p)
+    end
+    push($out,{t:$secs,title:trim($m.groups[1])})
+  end
+  return $out
+end
+fn tidy_chapters($ch,$dur)
+  $keep = []
+  for $c in $ch
+    if $c.title == "" then continue end
+    if len($keep) == 0 then
+      push($keep,{t:0,title:$c.title})
+    elif $c.t-$keep[len($keep)-1].t >= 10 then
+      push($keep,$c)
+    end
+  end
+  while len($keep) > 0 and $dur-$keep[len($keep)-1].t < 10
+    $keep = slice($keep,0,len($keep)-1)
+  end
+  if len($keep) < 3 then return [] end
+  return $keep
+end
+fn chapter_stamp($t)
+  $s = floor($t)
+  if $s >= 3600 then return to_string(floor($s/3600)) .. ":" .. lpad(to_string(floor($s/60)%60),2,"0") .. ":" .. lpad(to_string($s%60),2,"0") end
+  return to_string(floor($s/60)) .. ":" .. lpad(to_string($s%60),2,"0")
+end
+-- The description with its chapter lines replaced by $ch (removed when empty).
+fn with_chapters($desc,$ch)
+  $out = []
+  $placed = false
+  for $l in split(to_string($desc ?? ""),"\n")
+    if len(re_find($l,"^\\d+(?::\\d\\d){1,2}[ \\t]+\\S")) > 0 then
+      if not $placed then
+        for $c in $ch
+          push($out,chapter_stamp($c.t) .. " " .. $c.title)
+        end
+        $placed = true
+      end
+    else
+      push($out,$l)
+    end
+  end
+  return re_replace(join($out,"\n"),"\n{3,}","\n\n")
+end
+fn verify_audio($a)
+  need($a.target_reached and not $a.refused,"audio mastering refused/missed target")
+  need(abs($a.encoded.integrated_lufs+14)<=0.5 and $a.encoded.true_peak_dbtp<=-1,"encoded loudness/true peak outside target")
+end

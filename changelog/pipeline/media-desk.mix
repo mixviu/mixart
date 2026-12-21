@@ -1,0 +1,83 @@
+-- media desk (staging, CT 103 on the hypervisor) access for this run. media desk's home is its
+-- own dataset, so scripts and take files are copied in and out through the hypervisor.
+--   mix media-desk.mix push LOCAL DESKPATH      copy a file in (owner 1002, 0644)
+--   mix media-desk.mix mkdir DESKDIR            create a directory owned by 1002
+--   mix media-desk.mix run DESKSCRIPT [args]    run a Mix script as the desk user
+--                                          with session env 4.env (media desk's Bus)
+--   mix media-desk.mix pull DESKDIR LOCALDIR    copy every file under DESKDIR out
+--   mix media-desk.mix rm DESKDIR               remove a /var/tmp/adv* directory
+-- Only paths under /var/tmp/adv are accepted on the desk side.
+
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$CT = $private.media_ct
+$a = $cli.args
+if len($a) < 2 then
+  eprint("usage: media-desk.mix push|mkdir|run|pull|rm ...")
+  exit(64)
+end
+$cmd = $a[0]
+
+fn desk_path_ok($p) = starts_with($p, "/var/tmp/adv") and not contains($p, "..")
+
+fn pve($argv, $t)
+  return run_argv_must(concat(["ssh", "-o", "BatchMode=yes", $private.hypervisor_host], $argv), {timeout: $t})
+end
+
+fn need($p)
+  if not desk_path_ok($p) then
+    eprint("media-desk.mix: refused desk path " .. $p)
+    exit(64)
+  end
+end
+
+if $cmd == "push" then
+  $src = $a[1]
+  $dst = $a[2]
+  need($dst)
+  $tmp = "/tmp/adv-push-" .. to_string(round(time() * 1000)) .. "-" .. basename($dst)
+  run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $src, $private.hypervisor_host .. ":" .. $tmp], {timeout: 300})
+  pve(["pct", "exec", $CT, "--", "install", "-d", "-o", $private.session_uid, "-g", $private.session_gid, dirname($dst)], 60)
+  pve(["pct", "push", $CT, $tmp, $dst, "--perms", "0644", "--user", $private.session_uid, "--group", $private.session_gid], 300)
+  pve(["rm", "-f", $tmp], 60)
+  print("pushed " .. $dst)
+elif $cmd == "mkdir" then
+  need($a[1])
+  pve(["pct", "exec", $CT, "--", "install", "-d", "-o", $private.session_uid, "-g", $private.session_gid, $a[1]], 60)
+  print("mkdir " .. $a[1])
+elif $cmd == "run" then
+  -- `run --serve DESKSCRIPT --name N` (take-media-desk.mix, 2026-12-07: a named
+  -- Bus citizen so osd.* accepts the take): guard the script path after it.
+  if $a[1] == "--serve" then need($a[2]) else need($a[1]) end
+  $argv = concat(["ssh", "-o", "BatchMode=yes", $private.hypervisor_host, "pct", "exec", $CT, "--", "systemd-run",
+    "--uid=" .. $private.session_uid, "--wait", "--pipe", "--quiet", "--collect",
+    "--property=EnvironmentFile=/opt/mix/etc/session/" .. $private.media_session .. ".env", "/opt/mix/bin/mix"], slice($a, 1))
+  exit(run_stream($argv))
+elif $cmd == "pull" then
+  $src = $a[1]
+  $dst = $a[2]
+  need($src)
+  $files = filter(split(trim(pve(["pct", "exec", $CT, "--", "find", $src, "-type", "f"], 120)), "\n"), fn($n) = trim($n) != "")
+  for $f in $files
+    $rel = substr($f, len($src) + 1)
+    $local = path_join($dst, $rel)
+    run_argv_must(["mkdir", "-p", dirname($local)])
+    $tmp = "/tmp/adv-pull-" .. to_string(round(time() * 1000)) .. "-" .. basename($f)
+    pve(["pct", "pull", $CT, $f, $tmp], 600)
+    run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $private.hypervisor_host .. ":" .. $tmp, $local], {timeout: 600})
+    pve(["rm", "-f", $tmp], 60)
+  end
+  print("pulled " .. to_string(len($files)) .. " files into " .. $dst)
+elif $cmd == "rm" then
+  need($a[1])
+  if $a[1] == "/var/tmp/adv" or $a[1] == "/var/tmp/adv/" then
+    eprint("media-desk.mix: refusing to remove the root")
+    exit(64)
+  end
+  pve(["pct", "exec", $CT, "--", "rm", "-rf", "--", $a[1]], 120)
+  print("removed " .. $a[1])
+else
+  eprint("media-desk.mix: unknown command " .. $cmd)
+  exit(64)
+end

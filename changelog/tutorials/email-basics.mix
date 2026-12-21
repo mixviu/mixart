@@ -1,0 +1,30 @@
+-- Lab tutorial: email over the Bus with the @demo_email@ test account
+-- (Mark, 2026-11-13). Private lab take: real server name and test mail on
+-- screen; never publish without review. Password set by email_prepare.mix.
+{
+  id: "email-basics",
+  -- Shows a real mail server and real mail: never in a published episode.
+  private: true,
+  title: "Email: read, send to yourself, open the reply",
+  covers: ["apps/email"],
+  apps: ["email"],
+  target: {app_id: "dev.mixos.email"},
+  max_seconds: 180,
+  steps: [
+    {id: "intro", say: "MixViu's email app talks JMAP to the mail server, and like every app it can be driven over the Bus.",
+      do: [], hold: 0.6},
+    {id: "account", say: "Show the test account and its inbox.",
+      do: [["email", "email.account.select", {id: "@demo_email_account@"}],
+           ["email", "email.mailbox.select", {account: "@demo_email_account@", id: "@demo_email_mailbox@"}]], hold: 1.2},
+    {id: "send", say: "Send a message to ourselves, straight from a script, with no compose window.",
+      do: [["email", "email.send", {account: "@demo_email_account@", to: "@demo_email@",
+            subject: "Hello from a MixViu tutorial", body: "Sent by a Mix script over the Bus.\n\nOne call, no dialog."}]], hold: 2.5},
+    {id: "refresh", say: "Refresh, and the new message arrives at the top of the inbox.",
+      do: [["email", "email.refresh", {}]], hold: 2.0},
+    {id: "open", say: "Open it in the reader.",
+      do: [["email", "email.open", {account: "@demo_email_account@",
+            id: {pick: {app: "email", cmd: "email.list", args: {account: "@demo_email_account@", mailbox: "@demo_email_mailbox@", limit: 1}, path: ["emails", 0, "id"]}}}]], hold: 1.5},
+    {id: "outro", say: "Reading, sending and opening mail are all ordinary Bus calls, the same ones an agent uses.",
+      do: [], hold: 1.0}
+  ]
+}

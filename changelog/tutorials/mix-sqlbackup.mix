@@ -1,0 +1,42 @@
+-- Tutorial: back up a live SQLite database from Mix with sqlbackup (mixviu
+-- #206, gold b595a670). Scratch files only under /var/tmp inside the desk;
+-- `clean` removes them before the take, cleanup after.
+{
+  id: "mix-sqlbackup",
+  title: "Backing up a live database with sqlbackup",
+  covers: ["libraries/mix", "docs/mix/sqlbackup.md", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 180,
+  clean: ["/var/tmp/shop.db", "/var/tmp/shop.db-wal", "/var/tmp/shop.db-shm", "/var/tmp/shop-backup.db"],
+  setup: [["term", "term.tab.new", {title: "sqlbackup"}]],
+  steps: [
+    {id: "intro", say: "Mix has a new builtin: S Q L backup. It copies a live S Q L ite database while its writer keeps working, checks the copy, and only then puts it in place. No S Q L ite command line tool needed.",
+      do: [], hold: 0.6},
+    {id: "make", say: "First, a database to protect. Open a shop database for writing, make an orders table, and fill it with five thousand orders.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$db = sqlopen(\"/var/tmp/shop.db\", \"rwc\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "sqlexec($db, \"create table orders(id integer primary key, item text, cents integer)\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "sqlexec($db, \"with recursive n(i) as (select 1 union all select i + 1 from n where i < 5000) insert into orders(item, cents) select 'order ' || i, i * 7 % 1000 from n\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(sqlexec($db, \"select count(*) as orders, sum(cents) as cents from orders\")))\n"}]], hold: 1.2},
+    {id: "wal", say: "Look at the files. The database itself is still only four kilobytes. The orders sit in the write-ahead log beside it. Copying the main file alone would lose every one of them.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(map(glob(\"/var/tmp/shop.db*\"), fn($f) = {file: basename($f), bytes: stat($f).size})))\n"}]], hold: 1.5},
+    {id: "backup", say: "Now the backup, with the writer still open. S Q L backup copies a pinned snapshot, runs an integrity check on the copy, and publishes it in one step. Twenty-eight pages, integrity O K.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$b = sqlbackup(\"/var/tmp/shop.db\", \"/var/tmp/shop-backup.db\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode($b))\n"}]], hold: 1.5},
+    {id: "check", say: "Open the copy on its own. Every order is there, the same total, and it needs no log file beside it: the backup is one standalone file.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$c = sqlopen(\"/var/tmp/shop-backup.db\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(sqlexec($c, \"select count(*) as orders, sum(cents) as cents from orders\")))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "sqlclose($c)\n"}]], hold: 1.5},
+    {id: "refuse", say: "Run the same backup again and it refuses: the destination exists. An existing backup is never replaced by accident.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "try sqlbackup(\"/var/tmp/shop.db\", \"/var/tmp/shop-backup.db\"); catch $e; print(\"refused: \" .. $e); end\n"}]], hold: 1.5},
+    {id: "overwrite", say: "Add a late order, then replace the backup on purpose with overwrite true. That's for an offline backup file nobody has open. A failed copy would leave the old backup untouched.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "sqlexec($db, \"insert into orders(item, cents) values ('late order', 999)\")\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(sqlbackup(\"/var/tmp/shop.db\", \"/var/tmp/shop-backup.db\", {overwrite: true})))\n"}]], hold: 1.5},
+    {id: "outro", say: "That's the job it was built for: a server script backs up a live database before a migration, in one line of Mix.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "sqlclose($db); run_argv([\"rm\", \"-f\", \"--\", \"/var/tmp/shop.db\", \"/var/tmp/shop.db-wal\", \"/var/tmp/shop.db-shm\", \"/var/tmp/shop-backup.db\"])\n"}],
+            ["term", "term.execute", {id: "tab.close"}]]
+}

@@ -1,0 +1,101 @@
+-- version: 0.1.0
+$config = require("changelog-config.mix")
+-- A completed batch receipt is the queue entry until its primary desk ask ends.
+$B = require("batch_episode.mix")
+
+fn owed($hub)
+  $rows = []
+  for $path in glob(path_join($hub, "_var/episode/batch-*.json"))
+    try
+      $done = $B.load_batch($path)
+      if $done.primary_desk == "restart ask pending" and $B.delivered($done) then
+        $pr = re_replace(basename($path), "^batch-([0-9]+)\\.json$", "$1")
+        push($rows, {pr: to_number($pr), path: $path, until: $done.until})
+      end
+    catch $err
+      eprint("primary_desk catch-up: unreadable batch receipt " .. $path .. ": " .. to_string($err))
+    end
+  end
+  return sort_by($rows, fn($row) = $row.until)
+end
+
+fn answer($output)
+  if contains(lines($output), "GOLD " .. $config.read().primary_host .. " restart confirmed") then return "accepted" end
+  if re_match($output, "(?m)^GOLD_STOP Mark did not confirm the " .. $config.read().primary_host .. " restart \\(ANSWER (cancel|dismissed|closed)\\)") then return "declined" end
+  if re_match($output, "(?m)^GOLD_STOP Mark did not confirm the " .. $config.read().primary_host .. " restart \\(ANSWER (timeout|expired)\\)") then return "timed out" end
+  return nil
+end
+
+fn ask($hub, $row)
+  $done = $B.load_batch($row.path)
+  if $done.primary_desk != "restart ask pending" then return {ok: true} end
+  $argv = ["/opt/mix/bin/mix", path_join($hub, "_bin/gold_ship.mix"), $done.sha, $config.read().primary_host]
+  $rerun = join($argv, " ")
+  $gold_path = path_join($hub, "_var/gold/" .. $done.sha .. ".json")
+  $gold = $B.load($gold_path)[$config.read().primary_host] ?? {}
+  $attempt = $done.primary_desk_attempt
+  $old_log = ($attempt ?? {}).log
+  $response = if $old_log != nil and is_file($old_log) then answer(read_file($old_log)) else nil end
+  $result = nil
+  if $gold.check_ok == true then
+    $done.primary_desk = "already shipped"
+  elif contains(["declined", "timed out"], $response) then
+    $done.primary_desk = "restart " .. $response
+  elif $response == "accepted" or ($attempt != nil and $gold.time != nil and date_parse($gold.time) >= date_parse($attempt.at) and ($gold.started == true or $gold.reconcile != nil)) then
+    $done.primary_desk = "restart accepted; gold unverified"
+    $result = {ok: false, detail: "restart was accepted before interruption; inspect " .. $gold_path .. " and " .. $old_log, rerun: $gold.reconcile ?? $rerun}
+  else
+    $log = $row.path .. "." .. $config.read().primary_host .. ".log"
+    -- Persist an empty attempt log and its timestamp before launching the
+    -- ask. Child output goes straight to disk so answers survive a crash.
+    write_file($log, "")
+    $done.primary_desk_attempt = {at: now_iso(), log: $log}
+    $B.save_batch($row.path, $done)
+    $r = run_argv($argv, {timeout: 3600, stdout: {file: $log}, stderr: "stdout"})
+    $output = read_file($log)
+    $response = answer($output)
+    if $r.ok then
+      $done.primary_desk = "shipped"
+    elif contains(["declined", "timed out"], $response) then
+      $done.primary_desk = "restart " .. $response
+    else
+      if $response == "accepted" then $done.primary_desk = "restart accepted; gold failed" end
+      $stop = filter(lines($output), fn($line) = starts_with($line, "GOLD_STOP "))[0]
+      $detail = ($stop ?? $done.primary_desk) .. " (rc " .. to_string($r.exit_code ?? 124) .. "; " .. $log .. ")"
+      $result = {ok: false, detail: $detail, rerun: $rerun, notified: $done.primary_desk_notified == $detail}
+      $done.primary_desk_error = $detail
+    end
+  end
+  if $done.primary_desk != "restart ask pending" then $done.primary_desk_finished = now_iso() end
+  if $result == nil then $done.primary_desk_error = nil end
+  $B.save_batch($row.path, $done)
+  return $result ?? {ok: true}
+end
+
+fn drain($hub, $on_failure)
+  $rows = owed($hub)
+  if len($rows) == 0 then return true end
+  -- Nightly and catch-up gold use a different lock. A second process may
+  -- publish while these questions are live, but may not ask twice.
+  $lock = path_join($hub, "_var/episode/" .. $config.read().primary_host .. "-asks.lock")
+  if not flock($lock, {create: true}) then return true end
+  $ok = true
+  for $row in $rows
+    try
+      $r = ask($hub, $row)
+      if not $r.ok then
+        $ok = false
+        if not $r.notified and $on_failure($row.pr, $r.detail, $r.rerun) then
+          $done = $B.load_batch($row.path)
+          $done.primary_desk_notified = $r.detail
+          $B.save_batch($row.path, $done)
+        end
+      end
+    catch $err
+      $ok = false
+      $on_failure($row.pr, to_string($err), "/opt/mix/bin/mix " .. path_join(dirname(script_path()), "catchup_batch.mix") .. " --pr " .. to_string($row.pr))
+    end
+  end
+  funlock($lock)
+  return $ok
+end

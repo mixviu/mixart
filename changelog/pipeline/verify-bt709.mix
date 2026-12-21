@@ -1,0 +1,111 @@
+-- Bounded the legacy render host-only colour/regression gate. No upload, Chrome or desk access.
+-- mix verify-bt709.mix EXISTING_RUN MAIN_SHA EVIDENCE_DIR
+-- Copies the run under /var/tmp; keeps only JSON/log evidence, removes copies.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$a = $cli.args
+if len($a) != 3 then
+  eprint("usage: verify-bt709.mix EXISTING_RUN MAIN_SHA EVIDENCE_DIR (run must contain take-term/tts/hello.wav)")
+  exit(64)
+end
+$source = $a[0]
+$base = $a[1]
+$evidence = $a[2]
+$here = dirname(script_path())
+$repo = $private.hub_root
+$mix = "/opt/mix/bin/mix"
+fn window()
+  $hm = to_number(date_format(time(), "%H")) * 60 + to_number(date_format(time(), "%M"))
+  if $hm >= 1410 or $hm < 180 then raise("QUIET_WINDOW", "refusing media work between 23:30 and 03:00") end
+end
+fn cmd($argv)
+  window()
+  return run_argv_must($argv, {timeout: 3600})
+end
+fn check($ok, $why)
+  if not $ok then raise("GATE", $why) end
+end
+fn probe($p)
+  return json_parse(cmd(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", $p]))
+end
+fn stats($p, $t, $filter)
+  $s = cmd(["ffmpeg", "-v", "error", "-ss", to_string($t), "-i", $p, "-frames:v", "1", "-vf", $filter .. "signalstats,metadata=print:file=-", "-f", "null", "-"])
+  $r = {}
+  for $k in ["Y", "U", "V"]
+    $r[$k] = to_number(re_find($s, "lavfi.signalstats." .. $k .. "AVG=([0-9.]+)")[0].groups[0])
+  end
+  return $r
+end
+fn audio_hash($p)
+  return trim(cmd(["ffmpeg", "-v", "error", "-i", $p, "-map", "0:a", "-c:a", "pcm_s16le", "-f", "hash", "-hash", "sha256", "-"]))
+end
+window()
+cmd(["mkdir", "-p", $evidence])
+$tmp = trim(cmd(["mktemp", "-d", "/var/tmp/pipeline-bt709-XXXXXX"]))
+$receipt = {base: $base, source: $source, started: date_format(time(), "%FT%T%z"), versions: cmd(["ffmpeg", "-version"]), runs: {}}
+try
+  -- Analytic limited-range BT.709 coefficients, independent of swscale.
+  $l = 0.2126 * 48 + 0.7152 * 128 + 0.0722 * 192
+  $expected = {Y: 16 + 219 * $l / 255, U: 128 + 224 * (192 - $l) / (2 * (1 - 0.0722) * 255), V: 128 + 224 * (48 - $l) / (2 * (1 - 0.2126) * 255)}
+  $receipt.expected = $expected
+  for $mode in ["before", "after"]
+    $root = path_join($tmp, $mode)
+    cmd(["mkdir", "-p", $root .. "/media/pipeline"])
+    cmd(["cp", "-a", $source, $root .. "/run"])
+    cmd(["cp", "-a", dirname($here) .. "/templates", $root .. "/media/templates"])
+    cmd(["cp", dirname($here) .. "/lexicon.conf.mix", $root .. "/media/lexicon.conf.mix"])
+    for $f in ["assemble.mix", "build.mix", "changelog-config.mix", "deck-content.mix", "deck-structure.mix", "deck-html.mix", "retain-deck.mix"]
+      $s = if $mode == "before" and contains(["assemble.mix", "build.mix"], $f) then cmd(["git", "-C", $repo, "show", $base .. ":media/pipeline/" .. $f]) else read_file(path_join($here, $f)) end
+      -- Evidence-only instrumentation: retain deleted join/premaster outputs.
+      $s = replace($s, "run_argv_must([\"rm\", \"-rf\", $joindir])", "print(\"retained join for colour gate\")")
+      $s = replace($s, "run_argv_must([\"rm\", \"-f\", $pre])", "print(\"retained premaster for colour gate\")")
+      write_file($root .. "/media/pipeline/" .. $f, $s)
+    end
+    $run = $root .. "/run"
+    $take = $run .. "/patch-take"
+    cmd(["mkdir", "-p", $take])
+    -- Reuse real narration, shorten the copied fixture to one four-second step.
+    $wav = $run .. "/take-term/tts/hello.wav"
+    check(is_file($wav), "source run must contain take-term/tts/hello.wav")
+    cmd(["magick", "-size", "3840x2160", "xc:rgb(48,128,192)", "-depth", "8", "PNG24:" .. $take .. "/patch.png"])
+    write_file($take .. "/take.json", json_encode({mode: "stills"}))
+    write_file($take .. "/actions.jsonl", json_encode({step: "patch", hold_s: 4, marker: nil, still: $take .. "/patch.png"}) .. "\n")
+    write_file($take .. "/narration.json", json_encode({patch: {wav: $wav, seconds: 3.530666666666667}}))
+    write_file(path_join($evidence, $mode .. "-assemble.log"), cmd([$mix, $root .. "/media/pipeline/assemble.mix", $take]))
+    write_file($run .. "/episode.mix", json_encode([{kind: "clip", path: $take .. "/take.mp4", title: "patch one"}, {kind: "clip", path: $take .. "/take.mp4", title: "patch two"}]))
+    write_file(path_join($evidence, $mode .. "-build.log"), cmd([$mix, $root .. "/media/pipeline/build.mix", "--run", $run]))
+    $files = filter(split(trim(cmd(["find", $run .. "/parts", $take, $run .. "/episode.mp4", "-type", "f"])), "\n"), fn($p) = ends_with($p, ".mp4") or ends_with($p, ".mkv"))
+    $measurements = []
+    for $p in $files
+      $pr = probe($p)
+      $v = filter($pr.streams, fn($s) = $s.codec_type == "video")[0]
+      write_file(path_join($evidence, $mode .. "-" .. replace(substr($p, len($run) + 1), "/", "_") .. ".probe.json"), json_encode($pr, true))
+      if $mode == "after" then
+        check($v.color_space == "bt709" and $v.color_primaries == "bt709" and $v.color_transfer == "bt709" and $v.color_range == "tv", "missing tags: " .. $p)
+      end
+      $st = stats($p, if contains($p, "/join/") then 0.1 else 1.5 end, "")
+      push($measurements, {file: substr($p, len($run) + 1), stats: $st, probe: $pr})
+      if $mode == "after" then
+        for $k in ["Y", "U", "V"]
+          check(abs($st[$k] - $expected[$k]) <= 1, "colour drift " .. $p .. " " .. $k)
+        end
+      end
+    end
+    $receipt.runs[$mode] = {measurements: $measurements, source_stats: stats($take .. "/patch.png", 0, "scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,"), audio: audio_hash($run .. "/episode.mp4"), take_audio: audio_hash($take .. "/take.mp4"), chapters: read_json($run .. "/chapters.json"), final: probe($run .. "/episode.mp4")}
+  end
+  $b = $receipt.runs.before
+  $c = $receipt.runs.after
+  check($b.audio == $c.audio and $b.take_audio == $c.take_audio, "narration changed")
+  check(json_encode($b.chapters) == json_encode($c.chapters), "chapter markers changed")
+  check($b.final.format.duration == $c.final.format.duration, "duration changed")
+  for $m in $b.measurements
+    $other = filter($c.measurements, fn($v) = $v.file == $m.file)
+    check(len($other) == 1 and $other[0].probe.format.duration == $m.probe.format.duration, "intermediate duration changed: " .. $m.file)
+  end
+  $receipt.ok = true
+  print("BT.709 gate passed")
+finally
+  write_file(path_join($evidence, "receipt.json"), json_encode($receipt, true))
+  run_argv_must(["rm", "-rf", $tmp])
+end

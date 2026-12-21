@@ -1,0 +1,27 @@
+-- Narration lexicon: written form -> spoken form, applied to every narration
+-- line before TTS (whole-word, case-sensitive regex). Slides keep the written
+-- form. Add an entry only after hearing the default reading on a short sample;
+-- Mark confirms product-name pronunciations (proposals in
+-- _doc/2026-11-12-mixviu-daily-media.md, section on the lexicon).
+{
+  say: {
+    -- Mark, 2026-11-27: av is "a vee", viu is "vee yoo".
+    "MixViu": "Mix vee yoo",
+    "mixviu": "mix vee yoo",
+    "Viu": "vee yoo",
+    "viu": "vee yoo",
+    "viud": "vee yoo dee",
+    "av": "a vee",
+    -- The cast (Fable, 2026-11-27): Cyclops's siblings.
+    "Brontes": "bron teez",
+    "Arges": "ar jeez",
+    "DOpus": "Doh pus",
+    "term-rs": "term R S",
+    "PID 1": "process one",
+    "rc 10": "R C ten",
+    "id": "eye dee",
+    "ids": "eye dees",
+    "ID": "eye dee",
+    "IDs": "eye dees"
+  }
+}

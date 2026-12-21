@@ -1,0 +1,29 @@
+-- Lab tutorial: take a screenshot, annotate it and export it, all over the Bus.
+-- Exports to container-local /var/tmp/screenshot-demo (`clean` removes the
+-- previous export first); never writes into the shared ~/Pictures.
+{
+  id: "screenshot-basics",
+  title: "Screenshots: capture, annotate, export",
+  covers: ["apps/screenshot"],
+  apps: ["screenshot"],
+  target: {app_id: "dev.mixos.screenshot"},
+  max_seconds: 150,
+  clean: ["/var/tmp/screenshot-demo/tutorial.png"],
+  setup: [["screenshot", "screenshot.execute", {id: "edit.undo"}], ["screenshot", "screenshot.execute", {id: "edit.undo"}], ["screenshot", "screenshot.execute", {id: "edit.undo"}]],
+  steps: [
+    {id: "intro", say: "Screenshot captures the screen, a window or a region, and lets you mark it up. A script can do all of it over the Bus.",
+      do: [], hold: 0.6},
+    {id: "capture", say: "Capture the whole screen. The app steps aside for the shot, then opens it for editing.",
+      do: [["screenshot", "screenshot.capture", {mode: "screen", cursor: false}]], hold: 1.5},
+    {id: "arrow", say: "Draw an arrow, pointing at the clock on the panel.",
+      do: [["screenshot", "screenshot.execute", {id: "edit.annotate", params: {kind: "arrow", points: [{x: 3000, y: 1700}, {x: 3600, y: 2080}], colour: [235, 64, 52, 255], width: 14}}]], hold: 1.0},
+    {id: "box", say: "Box the clock, so nobody misses it.",
+      do: [["screenshot", "screenshot.execute", {id: "edit.annotate", params: {kind: "rectangle", points: [{x: 3555, y: 2035}, {x: 3835, y: 2155}], colour: [235, 64, 52, 255], width: 10}}]], hold: 1.0},
+    {id: "label", say: "And add a label.",
+      do: [["screenshot", "screenshot.execute", {id: "edit.annotate", params: {kind: "text", points: [{x: 1950, y: 1560}, {x: 3500, y: 1700}], text: "Annotated by a Mix script", size: 96, colour: [255, 255, 255, 255], width: 4}}]], hold: 1.2},
+    {id: "export", say: "Export the marked-up picture as a PNG.",
+      do: [["screenshot", "screenshot.export", {path: "/var/tmp/screenshot-demo/tutorial.png"}]], hold: 1.2},
+    {id: "outro", say: "Capture, annotate and export: three kinds of Bus call, the same ones the toolbar and an agent use.",
+      do: [], hold: 1.0}
+  ]
+}

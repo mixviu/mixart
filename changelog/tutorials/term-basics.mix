@@ -1,0 +1,30 @@
+-- Lab tutorial: the Mix terminal driven over the Bus (service term since
+-- the rename PR). Harmless commands only.
+{
+  id: "term-basics",
+  title: "The MixViu terminal: Mix at the prompt, split panes",
+  covers: ["apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  -- Start in a fresh tab of its own: earlier takes and the desk owner leave
+  -- text in the existing panes. term.type addresses that tab by its id.
+  setup: [["term", "term.tab.new", {title: "demo"}]],
+  steps: [
+    {id: "intro", say: "This is the MixViu terminal. Its shell is Mix, and a script is typing into it over the Bus, as an agent could.",
+      do: [], hold: 0.6},
+    {id: "hello", say: "Mix is the shell, so you can print straight from the prompt.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(\"Hello from MixViu\")\n"}]], hold: 1.2},
+    {id: "maths", say: "Expressions work too. Mix has proper values, not just strings.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({sum: 1 + 2 * 3, list: [1, 2, 3]}))\n"}]], hold: 1.2},
+    {id: "split", say: "Split the window side by side. The new pane gets its own shell.",
+      do: [["term", "pane.split_right", {}]], hold: 1.0},
+    {id: "files", say: "In the new pane, list the MixViu programs installed on this desk.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "ls /opt/mix/bin\n"}]], hold: 1.2},
+    {id: "zoom", say: "Zoom in, with the same action the Control plus key uses.",
+      do: [["term", "view.zoom_in", {}], ["term", "view.zoom_in", {}]], hold: 1.0},
+    {id: "outro", say: "Every keystroke and action here went over the Bus, so menus, keys and agents all share one path.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.execute", {id: "view.zoom_reset"}], ["term", "term.execute", {id: "tab.close"}]]
+}

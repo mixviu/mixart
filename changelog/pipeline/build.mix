@@ -1,0 +1,433 @@
+-- Build one episode video from a run directory.
+--   mix build.mix --run RUN_DIR [--frames-only] [--no-frames] [--only SCENE]
+--
+-- Inputs in the run directory (written by the author; see
+-- _doc/2026-11-13-daily-episode-procedure.md):
+--   deck.html        slides (template: media/templates/deck.skeleton.html)
+--   deck.json        deck.v1 for native:true deck/sting parts (assets/ copied)
+--   episode.mix      the running order: a list of parts
+--     {kind: "deck", animate: true, scenes: [{s: "brand", beats: ["narration", ...]}, ...]}
+--       animate: true renders every scene as 30 fps video (anim.css effects);
+--       without it each build step is one still, crossfaded
+--       native:true records the deck window on media desk before rendering/encoding;
+--       scenes[].beats must contain exactly one narration per deck build step
+--     {kind: "clip", path: "/abs/take.mp4", title: "..."}   -- an existing video
+--     {kind: "sting", title: "Daily changelog", subtitle: "Friday 13 November 2026",
+--       say: "MixViu daily, for Friday the thirteenth of November."}
+--       the opening for every video: cyclops logo draws and blinks, then the
+--       title and subtitle (templates/sting.html), about 5 s
+--   assets/          stills referenced by deck.html (cropped to app windows)
+-- Outputs: frames/, tts/, parts/, episode.mp4, chapters.json, build.json.
+--
+-- Deck parts: each build step is a 3840x2160 headless-Chrome screenshot held
+-- for its narration plus padding; 0.45 s crossfade between steps of a scene,
+-- 0.8 s between scenes. Clip parts are normalised to 3840x2160/30 fps/yuv420p,
+-- AAC 48 kHz stereo. Parts join with 0.6 s video and audio crossfades and the
+-- whole programme is loudness-normalised to -14 LUFS. The final encode aims
+-- at YouTube's 4K30 spec (40 Mbps VBR, GOP 15, high@5.2).
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {run: {arg: true}, only: {arg: true}, "frames-only": {}, "no-frames": {}})
+$run = $o.opts.run
+if $run == nil then
+  eprint("usage: build.mix --run DIR [--frames-only] [--no-frames] [--only SCENE]")
+  exit(64)
+end
+-- Memory cap (2026-11-18). An uncapped build livelocked the legacy render host: the encode took
+-- anon memory to 19 GiB with swap already full, the desktop froze for 26
+-- minutes and the hypervisor was hard reset. The build re-runs itself in its own user
+-- scope, so past the cap the kernel kills the build, never the desktop, and
+-- systemd-oomd sees the scope as the culprit. MIXVIU_MEDIA_MEM sets the cap.
+if env("MIXVIU_MEDIA_SCOPE") == "" then
+  $cap = env("MIXVIU_MEDIA_MEM", "24G")
+  $r = run_argv(concat(["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=" + $cap, "-p", "MemorySwapMax=0",
+    "/opt/mix/bin/mix", script_path()], $cli.args), {env: {MIXVIU_MEDIA_SCOPE: "1"}, stdout: "inherit", stderr: "inherit", timeout: 4 * 3600})
+  -- a scope killed at the cap ends by signal (exit_code nil): report it as 128+signal
+  $rc = $r.exit_code ?? (if $r.signal != nil then 128 + $r.signal else 1 end)
+  if $rc != 0 then eprint("build.mix: capped build failed, exit " + to_string($rc) + (if $r.signal != nil then " (signal " + to_string($r.signal) + ": killed, likely at the " + $cap + " memory cap)" else "" end)) end
+  exit($rc)
+end
+$here = dirname(script_path())
+$templates = path_join(dirname($here), "templates")
+$mix = "/opt/mix/bin/mix"
+$plan = load_data(path_join($run, "episode.mix"))
+$frames = path_join($run, "frames")
+$tts = path_join($run, "tts")
+$parts_dir = path_join($run, "parts")
+run_argv_must(["mkdir", "-p", $frames, $tts, $parts_dir, path_join($run, "chrome-profile")])
+run_argv_must(["cp", path_join($templates, "deck.css"), path_join($templates, "deck.js"), path_join($templates, "anim.css"), path_join($templates, "sting.html"), $run])
+$lexicon = load_data(path_join(dirname($here), "lexicon.conf.mix"))
+-- Generate the same native envelope even for a Chrome-only comparison night.
+print(run_argv_must([$mix, path_join($here, "deck-structure.mix"), $run], {timeout: 120}))
+print(run_argv_must([$mix, path_join($here, "deck-content.mix"), $run, env("MIXVIU_SOURCE", $private.source_root), "audit"], {timeout: 120}))
+print(run_argv_must([$mix, path_join($here, "retain-deck.mix"), $run], {timeout: 120}))
+
+fn spoken($text, $lex)
+  $t = $text
+  for $w in keys($lex.say ?? {})
+    $t = re_replace($t, "\\b" + $w + "\\b", $lex.say[$w])
+  end
+  return $t
+end
+
+fn shoot($run, $png, $s, $b)
+  $url = "file://" + path_join($run, "deck.html") + "#s=" + $s + "&b=" + to_string($b)
+  run_argv_must(["google-chrome-stable", "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+    "--disable-extensions", "--disable-background-networking", "--disable-component-update",
+    "--user-data-dir=" + path_join($run, "chrome-profile"), "--force-device-scale-factor=2.4",
+    "--window-size=1600,900", "--virtual-time-budget=1500", "--screenshot=" + $png, $url], {timeout: 90})
+end
+
+-- Convert RGB with an explicit limited-range BT.709 scale at entry. Internal
+-- YUV stays BT.709 through cuts/xfades; never reinterpret it as RGB/BT.601.
+-- Every encode sets container colour options and x264 VUI: the legacy render host FFmpeg 9's
+-- libx264 wrapper omits primaries/transfer from the bitstream without VUI.
+fn ffmpeg($argv)
+  $r = run_argv(concat(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"], $argv), {timeout: 3600})
+  if $r.exit_code != 0 then raise("FFMPEG", $r.stderr) end
+end
+
+fn r3($x) = to_string(round($x * 1000) / 1000)
+
+fn duration($path)
+  $p = json_parse(run_argv_must(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", $path]))
+  return to_number($p.format.duration)
+end
+
+-- Animated deck part (animate: true): every scene is rendered as real video.
+-- Beat k of a scene starts at T(k) = lead + sum(previous narration + gap);
+-- frame f is deck.html#s=ID&t=f/30&beats=T0,T1,... screenshotted by headless
+-- Chrome (deck.js seeks every CSS animation to t), 30 fps, in parallel.
+$FPS = 30
+fn anim_scene($run, $sc, $o, $lex, $here, $mix, $FPS)
+  $wavs = []
+  $i = 0
+  for $say in $sc.beats
+    $wav = path_join(path_join($run, "tts"), $sc.s + "-" + to_string($i) + ".wav")
+    push($wavs, json_parse(run_argv_must([$mix, path_join($here, "tts.mix"), "--text", spoken($say, $lex), "--out", $wav,
+      "--cache", path_join($config.runs($private), "tts-cache")], {timeout: 120})))
+    $i = $i + 1
+  end
+  $starts = []
+  $t = 0.9
+  for $w in $wavs
+    push($starts, $t)
+    $t = $t + $w.seconds + 0.55
+  end
+  $len = $t + 0.6
+  $fdir = path_join(path_join($run, "frames"), $sc.s)
+  $n = ceil($len * $FPS)
+  if (not $o.opts["no-frames"]) and ($o.opts.only == nil or $o.opts.only == $sc.s) then
+    run_argv_must(["rm", "-rf", $fdir])
+    run_argv_must(["mkdir", "-p", $fdir])
+    $bstr = join(map($starts, fn($x) = r3($x)), ",")
+    $jobs = []
+    for $f in range(0, $n - 1)
+      $png = path_join($fdir, "f" + lpad(to_string($f), 5, "0") + ".png")
+      $prof = path_join($fdir, "p" + to_string($f))
+      $url = "file://" + path_join($run, $sc.page ?? "deck.html") + "#s=" + $sc.s + "&t=" + r3($f / $FPS) + "&beats=" + $bstr + ($sc.query ?? "")
+      push($jobs, {argv: ["google-chrome-stable", "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+        "--disable-extensions", "--disable-background-networking", "--disable-component-update",
+        "--user-data-dir=" + $prof, "--force-device-scale-factor=2.4", "--window-size=1600,900",
+        "--virtual-time-budget=1200", "--screenshot=" + $png, $url], timeout: 120})
+    end
+    -- Headless Chrome per frame: leave two cores for the desktop. A fixed 16
+    -- (the old machine) drove the legacy render host, which has 8 cores, to a load of 95.
+    $ncpu = to_number(trim(run_argv_must(["nproc"])))
+    $res = run_parallel($jobs, {max: max(2, $ncpu - 2)})
+    $bad = filter(range(0, $n - 1), fn($f) = $res[$f].exit_code != 0)
+    run_argv_must(["find", $fdir, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-name", "p*", "-exec", "rm", "-rf", "{}", "+"], {timeout: 600})
+    if len($bad) > 0 then raise("FRAME", $sc.s + ": " + to_string(len($bad)) + " frames failed, first " + to_string($bad[0])) end
+  end
+  $first = path_join($fdir, "f00000.png")
+  if not is_file($first) then raise("FRAME", "missing " + $first + " (render frames first)") end
+  $dim = trim(run_argv_must(["magick", "identify", "-format", "%wx%h", $first]))
+  if $dim != "3840x2160" then raise("NOT_4K", $first + " is " + $dim + ", not 3840x2160") end
+  print(run_argv_must([$mix, path_join($here, "retain-deck.mix"), $run, json_encode({scene:$sc.s, starts:$starts, frames:$n, fps:$FPS})], {timeout: 120}))
+  if $o.opts["frames-only"] then return nil end
+  $argv = ["-framerate", to_string($FPS), "-i", path_join($fdir, "f%05d.png")]
+  $f = []
+  $al = ""
+  $j = 0
+  for $w in $wavs
+    $argv = concat($argv, ["-i", $w.path])
+    push($f, "[" + to_string($j + 1) + ":a]aresample=48000,aformat=channel_layouts=stereo,adelay=" + to_string(round($starts[$j] * 1000)) + ":all=1[a" + to_string($j) + "]")
+    $al = $al + "[a" + to_string($j) + "]"
+    $j = $j + 1
+  end
+  push($f, "[0:v]scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p[vout]")
+  push($f, $al + "amix=inputs=" + to_string(len($wavs)) + ":normalize=0,apad,atrim=0:" + r3($n / $FPS) + "[aout]")
+  $out = path_join(path_join($run, "parts"), "scene-" + $sc.s + ".mkv")
+  ffmpeg(concat($argv, ["-filter_complex", join($f, ";"), "-map", "[vout]", "-map", "[aout]",
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-threads", "8", "-x264-params", "rc-lookahead=20:colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv", "-r", to_string($FPS), "-t", r3($n / $FPS),
+    "-c:a", "pcm_s16le", "-f", "matroska", $out]))
+  return {path: $out, seconds: $n / $FPS, s: $sc.s}
+end
+
+-- Crossfade join in bounded memory (2026-11-18). One ffmpeg with every
+-- segment open at once queues decoded 4K frames (12 MB each) for each input
+-- until its xfade offset comes round: the 12 scenes of 2026-11-17 peaked at
+-- 15.1 GiB, and the whole programme more. Instead every segment becomes a
+-- body piece, each crossfade a short transition piece (at most two inputs and
+-- one crossfade per ffmpeg), and the pieces are listed for the concat
+-- demuxer. Cuts fall on frame boundaries at 30 fps. Pieces are lossless and
+-- the caller encodes the list once (encode_list): a part stitched from x264
+-- pieces with -c copy decoded with timestamps cycling every 54 s under
+-- ffmpeg 9, silently truncating every later cut of it.
+--   $segs  [{path, seconds, xf}]  xf: crossfade into this segment, seconds
+--   $audio "fade" (acrossfade) or "add" (overlap unfaded: deck narration)
+-- Returns {list, frames, starts}: the concat list, the joined length in
+-- frames and each segment's start in seconds.
+fn r6($x) = to_string(round($x * 1000000) / 1000000)
+
+-- frames [a, b) of input $in, which was opened with -ss $from
+fn cut_v($in, $a, $b, $from) = "[" + $in + ":v]trim=start=" + r6(max(0, ($a - 0.5) / 30 - $from)) + ":end=" + r6(($b - 0.5) / 30 - $from) + ",setpts=PTS-STARTPTS,format=yuv420p,setsar=1"
+fn cut_a($in, $a, $b, $from) = "[" + $in + ":a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=start=" + r6($a / 30 - $from) + ":end=" + r6($b / 30 - $from) + ",asetpts=PTS-STARTPTS"
+
+fn ff_job($argv) = {argv: concat(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"], $argv), timeout: 3600}
+
+fn ff_all($jobs, $max)
+  $res = run_parallel($jobs, {max: $max})
+  for $i in range(0, len($res) - 1)
+    if $res[$i].exit_code != 0 then raise("FFMPEG", "job " + to_string($i) + ": " + $res[$i].stderr) end
+  end
+end
+
+fn xfade_pieces($segs, $audio, $work)
+  $enc = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv", "-c:a", "pcm_s24le"]
+  run_argv_must(["rm", "-rf", $work])
+  run_argv_must(["mkdir", "-p", $work])
+  $n = len($segs)
+  $F = map($segs, fn($g) = floor($g.seconds * 30 + 0.001))
+  $X = [0]
+  for $i in range(1, $n - 1)
+    push($X, round(($segs[$i].xf ?? 0) * 30))
+  end
+  push($X, 0)
+  $jobs = []
+  $pieces = []
+  $starts = []
+  $t = 0
+  for $i in range(0, $n - 1)
+    $g = $segs[$i]
+    if $F[$i] <= $X[$i] + $X[$i + 1] then raise("JOIN", $g.path + " is shorter than its crossfades") end
+    push($starts, $t / 30)
+    if $X[$i] > 0 then
+      $pf = $F[$i - 1]
+      $a = $pf - $X[$i]
+      $from = max(0, $a / 30 - 1)
+      $d = r6($X[$i] / 30)
+      $mixa = if $audio == "add" then "[pa][qa]amix=inputs=2:normalize=0:duration=first[a]" else "[pa][qa]acrossfade=d=" + $d + "[a]" end
+      $f = cut_v("0", $a, $pf, $from) + "[p];" + cut_v("1", 0, $X[$i], 0) + "[q];[p][q]xfade=transition=fade:duration=" + $d + ":offset=0[v];" + cut_a("0", $a, $pf, $from) + "[pa];" + cut_a("1", 0, $X[$i], 0) + "[qa];" + $mixa
+      $out = path_join($work, lpad(to_string(len($pieces)), 4, "0") + ".mkv")
+      push($jobs, ff_job(concat(["-ss", r6($from), "-i", $segs[$i - 1].path, "-i", $g.path, "-filter_complex", $f,
+        "-map", "[v]", "-map", "[a]", "-fps_mode", "passthrough", "-frames:v", to_string($X[$i])], concat($enc, ["-f", "matroska", $out]))))
+      push($pieces, $out)
+    end
+    $a = $X[$i]
+    $b = $F[$i] - $X[$i + 1]
+    $from = max(0, $a / 30 - 1)
+    $out = path_join($work, lpad(to_string(len($pieces)), 4, "0") + ".mkv")
+    push($jobs, ff_job(concat(["-ss", r6($from), "-i", $g.path, "-filter_complex", cut_v("0", $a, $b, $from) + "[v];" + cut_a("0", $a, $b, $from) + "[a]",
+      "-map", "[v]", "-map", "[a]", "-fps_mode", "passthrough", "-frames:v", to_string($b - $a)], concat($enc, ["-f", "matroska", $out]))))
+    push($pieces, $out)
+    $t = $t + $F[$i] - $X[$i + 1]
+  end
+  -- each piece is one 4K x264 encode; two at a time
+  ff_all($jobs, 2)
+  $list = path_join($work, "list.txt")
+  write_file($list, join(map($pieces, fn($p) = "file '" + $p + "'"), "\n") + "\n")
+  return {list: $list, frames: $t, starts: $starts}
+end
+
+-- encode a piece list once: one input, bounded memory
+fn encode_list($list, $out, $crf)
+  ffmpeg(["-f", "concat", "-safe", "0", "-i", $list, "-fps_mode", "passthrough",
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "medium", "-crf", to_string($crf), "-threads", "8", "-x264-params", "rc-lookahead=20:colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-f", "matroska", $out])
+end
+
+-- join already-encoded segments with video+audio crossfades
+fn join_segments($segs, $out, $xf)
+  if len($segs) == 1 then
+    run_argv_must(["cp", $segs[0].path, $out])
+    return {path: $out, seconds: $segs[0].seconds, chapters: [{t: 0, s: $segs[0].s}]}
+  end
+  $work = $out + ".pieces"
+  $j = xfade_pieces(map($segs, fn($g) = {path: $g.path, seconds: $g.seconds, xf: $xf}), "fade", $work)
+  encode_list($j.list, $out, 16)
+  run_argv_must(["rm", "-rf", $work])
+  $ch = []
+  for $i in range(0, len($segs) - 1)
+    push($ch, {t: $j.starts[$i], s: $segs[$i].s})
+  end
+  return {path: $out, seconds: $j.frames / 30, chapters: $ch}
+end
+
+fn anim_part($run, $part, $k, $o, $lex, $here, $mix, $FPS)
+  $segs = []
+  for $sc in $part.scenes
+    $s = if $part.native ?? false then json_parse(run_argv_must([$mix, path_join($here, "native-deck.mix"), "encode", $run, to_string($k), $sc.s], {timeout: 3600})) else anim_scene($run, $sc, $o, $lex, $here, $mix, $FPS) end
+    if $s != nil then push($segs, $s) end
+    print("  scene " + $sc.s + " ok")
+  end
+  if $o.opts["frames-only"] then return nil end
+  return join_segments($segs, path_join(path_join($run, "parts"), "part-" + to_string($k) + ".mkv"), 0.6)
+end
+
+-- render one deck part: returns {path, seconds, chapters: [{t, s}]}
+fn deck_part($run, $part, $k, $o, $lex, $here, $mix)
+  $beats = []
+  for $sc in $part.scenes
+    $i = 0
+    for $say in $sc.beats
+      $png = path_join(path_join($run, "frames"), $sc.s + "-" + to_string($i) + ".png")
+      if (not $o.opts["no-frames"]) and ($o.opts.only == nil or $o.opts.only == $sc.s) then shoot($run, $png, $sc.s, $i) end
+      if not is_file($png) then raise("FRAME", "missing " + $png + " (render frames first)") end
+      $dim = trim(run_argv_must(["magick", "identify", "-format", "%wx%h", $png]))
+      if $dim != "3840x2160" then raise("NOT_4K", $png + " is " + $dim + ", not 3840x2160") end
+      print(run_argv_must([$mix, path_join($here, "retain-deck.mix"), $run, json_encode({scene:$sc.s, still:{build:$i,path:$png}})], {timeout: 120}))
+      $w = nil
+      if not $o.opts["frames-only"] then
+        $wav = path_join(path_join($run, "tts"), $sc.s + "-" + to_string($i) + ".wav")
+        $w = json_parse(run_argv_must([$mix, path_join($here, "tts.mix"), "--text", spoken($say, $lex), "--out", $wav,
+          "--cache", path_join($config.runs($private), "tts-cache")], {timeout: 120}))
+      end
+      push($beats, {s: $sc.s, png: $png, wav: $w})
+      $i = $i + 1
+    end
+  end
+  if $o.opts["frames-only"] then return nil end
+  -- Each beat becomes a lossless still segment carrying its narration, then
+  -- the segments join through xfade_pieces: 0.45 s crossfades within a
+  -- scene, 0.8 s between scenes, narration overlapping unfaded as before.
+  $n = len($beats)
+  $work = path_join(path_join($run, "parts"), "deck-" + to_string($k))
+  run_argv_must(["rm", "-rf", $work])
+  run_argv_must(["mkdir", "-p", $work])
+  $jobs = []
+  $segs = []
+  for $j in range(0, $n - 1)
+    $first = $j == 0 or $beats[$j - 1].s != $beats[$j].s
+    $lead = if $first then 0.9 else 0.5 end
+    $nf = floor(($lead + $beats[$j].wav.seconds + 0.6) * 30 + 0.001)
+    $seg = path_join($work, "beat-" + lpad(to_string($j), 4, "0") + ".mkv")
+    push($jobs, ff_job(["-loop", "1", "-framerate", "30", "-i", $beats[$j].png, "-i", $beats[$j].wav.path, "-filter_complex",
+      "[0:v]scale=3840:2160:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p[v];[1:a]aresample=48000,aformat=channel_layouts=stereo,adelay=" + to_string(round($lead * 1000)) + ":all=1,apad,atrim=0:" + r6($nf / 30) + "[a]",
+      "-map", "[v]", "-map", "[a]", "-fps_mode", "passthrough", "-frames:v", to_string($nf), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv",
+      "-c:a", "pcm_s16le", "-f", "matroska", $seg]))
+    push($segs, {path: $seg, seconds: $nf / 30, xf: (if $j == 0 then 0 else (if $first then 0.8 else 0.45 end) end)})
+  end
+  ff_all($jobs, 4)
+  $jn = xfade_pieces($segs, "add", path_join($work, "join"))
+  $out = path_join(path_join($run, "parts"), "part-" + to_string($k) + ".mkv")
+  encode_list($jn.list, $out, 18)
+  run_argv_must(["rm", "-rf", $work])
+  $ch = []
+  for $j in range(0, $n - 1)
+    if $j == 0 or $beats[$j - 1].s != $beats[$j].s then push($ch, {t: $jn.starts[$j], s: $beats[$j].s}) end
+  end
+  return {path: $out, seconds: $jn.frames / 30, chapters: $ch}
+end
+
+-- normalise one clip part
+fn clip_part($run, $part, $k)
+  -- swscale reads tagged input matrices/ranges. BT.709/tv -> BT.709/tv
+  -- leaves samples unchanged; a differently tagged input is normalised once.
+  -- true 4K only (Mark, 2026-11-13): a clip that is not a native 3840x2160
+  -- capture is refused, never upscaled
+  $v = filter(json_parse(run_argv_must(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "json", $part.path])).streams, fn($s) = $s.codec_type == "video")
+  if len($v) != 1 or $v[0].width != 3840 or $v[0].height != 2160 then raise("NOT_4K", $part.path + " is not one 3840x2160 video stream") end
+  $out = path_join(path_join($run, "parts"), "part-" + to_string($k) + ".mkv")
+  ffmpeg(["-i", $part.path, "-vf", "scale=3840:2160:out_color_matrix=bt709:out_range=tv:force_original_aspect_ratio=decrease,pad=3840:2160:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p",
+    "-af", "aresample=48000,aformat=channel_layouts=stereo", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-threads", "8", "-x264-params", "rc-lookahead=20:colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv",
+    "-c:a", "pcm_s16le", "-f", "matroska", $out])
+  return {path: $out, seconds: duration($out), chapters: [{t: 0, s: $part.title ?? basename($part.path)}]}
+end
+
+-- Takes record alone: finish every native recording before Chrome/ffmpeg.
+$recordings = []
+for $i in range(0, len($plan) - 1)
+  if $plan[$i].native ?? false then
+    if $o.opts["frames-only"] then raise("NATIVE", "native parts require a full build") end
+    print(run_argv_must([$mix, path_join($here, "native-deck.mix"), "prepare", $run, to_string($i)], {timeout: 7200}))
+    push($recordings, {part: $i, record_final: read_json(path_join($run, "native-" .. to_string($i) .. "/record.json")).record_final})
+    $final = $recordings[len($recordings) - 1].record_final
+    if $final.dropped != 0 then eprint("NATIVE DROPS part " .. to_string($i) .. ": " .. json_encode($final)) end
+  end
+end
+$parts = []
+$k = 0
+for $p in $plan
+  if $p.kind == "sting" then
+    -- opening sting: alien cyclops draws and blinks, then title and subtitle
+    $q = "&title=" + url_encode($p.title ?? "") + "&sub=" + url_encode($p.subtitle ?? "")
+    $sc = {s: "sting", page: "sting.html", query: $q, beats: [$p.say ?? $p.title]}
+    $r = anim_part($run, {scenes: [$sc], native: $p.native ?? false}, $k, $o, $lexicon, $here, $mix, $FPS)
+    if $r != nil then
+      $r.chapters = [{t: 0, s: "intro"}]
+      push($parts, $r)
+    end
+  elif $p.kind == "deck" then
+    $r = if ($p.native ?? false) or ($p.animate ?? false) then anim_part($run, $p, $k, $o, $lexicon, $here, $mix, $FPS) else deck_part($run, $p, $k, $o, $lexicon, $here, $mix) end
+    if $r != nil then push($parts, $r) end
+  elif $p.kind == "clip" then
+    if not $o.opts["frames-only"] then push($parts, clip_part($run, $p, $k)) end
+  else
+    raise("PLAN", "unknown part kind " + to_string($p.kind))
+  end
+  print("part " + to_string($k) + " " + $p.kind + " ok")
+  $k = $k + 1
+end
+if $o.opts["frames-only"] then exit(0) end
+
+-- Quality encodes carry -threads 8 and rc-lookahead=20 (2026-11-21): x264
+-- defaults scale with cores and tipped systemd-oomd on the legacy render host (see assemble.mix).
+-- join parts with 0.6 s crossfades, then fade in/out and loudness-normalise
+$t0 = monotonic()
+$joindir = path_join($run, "parts/join")
+-- lossless pieces: the master below stays the only lossy step after the parts
+$jn = xfade_pieces(map($parts, fn($p) = {path: $p.path, seconds: $p.seconds, xf: 0.6}), "fade", $joindir)
+$chapters = []
+for $j in range(0, len($parts) - 1)
+  for $c in $parts[$j].chapters
+    push($chapters, {t: round($jn.starts[$j] + $c.t), s: $c.s})
+  end
+end
+$len = $jn.frames / 30
+-- Loudness is set afterwards by a measured two-pass loudnorm to -14 LUFS.
+-- Settled (Mark, 2026-11-13): the first upload at -14 is right; a -11 master
+-- with a voice compressor was too loud. Do not tune per video.
+$f = ["[0:v]fade=t=in:st=0:d=0.6,fade=t=out:st=" + r3($len - 1.0) + ":d=1.0,format=yuv420p[vout]",
+  "[0:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:" + r3($len) + "[aout]"]
+$out = path_join($run, "episode.mp4")
+$pre = path_join($run, "parts/premaster.mkv")
+ffmpeg(concat(["-f", "concat", "-safe", "0", "-i", $jn.list], ["-filter_complex", join($f, ";"), "-map", "[vout]", "-map", "[aout]",
+  -- Aimed at YouTube's 4K30 spec (40 Mbps). x264 VBR does not pad static
+  -- slides up to it (a 66 s animated deck lands near 8 Mbps); that is fine:
+  -- YouTube re-encodes from source quality, not bitrate, and 4K renditions
+  -- appear after the HD ones (minutes to an hour after upload).
+  "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "slow", "-threads", "8", "-x264-params", "rc-lookahead=20:colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv", "-b:v", "40M", "-minrate", "35M", "-maxrate", "45M", "-bufsize", "90M",
+  "-profile:v", "high", "-level", "5.2", "-g", "15", "-bf", "2", "-r", "30", "-t", r3($len),
+  "-c:a", "pcm_s24le", "-f", "matroska", $pre]))
+run_argv_must(["rm", "-rf", $joindir])
+-- two-pass loudness: measure, then apply linearly to -14 LUFS / -1 dBTP
+-- (YouTube's reference level)
+$TARGET_I = -14
+$TARGET_TP = -1
+$m = run_argv(["ffmpeg", "-hide_banner", "-nostats", "-i", $pre, "-vn", "-af", "loudnorm=I=" + to_string($TARGET_I) + ":TP=" + to_string($TARGET_TP) + ":LRA=9:print_format=json", "-f", "null", "-"], {timeout: 1800})
+$js = re_find($m.stderr, "(?s)\\{[^{}]*\"input_i\"[^{}]*\\}")
+if len($js) != 1 then raise("LOUDNESS", "no loudnorm measurement") end
+$mj = json_parse($js[0].match)
+$ln = "loudnorm=I=" + to_string($TARGET_I) + ":TP=" + to_string($TARGET_TP) + ":LRA=9:measured_I=" + $mj.input_i + ":measured_TP=" + $mj.input_tp + ":measured_LRA=" + $mj.input_lra + ":measured_thresh=" + $mj.input_thresh + ":offset=" + $mj.target_offset + ":linear=true,aresample=48000"
+ffmpeg(["-i", $pre, "-map", "0:v", "-map", "0:a", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "copy", "-af", $ln, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", $out])
+$check = run_argv(["ffmpeg", "-hide_banner", "-nostats", "-i", $out, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], {timeout: 1800})
+$cj = re_find($check.stderr, "(?s)\\{[^{}]*\"input_i\"[^{}]*\\}")
+$loud = if len($cj) == 1 then json_parse($cj[0].match) else {} end
+run_argv_must(["rm", "-f", $pre])
+write_file(path_join($run, "chapters.json"), json_encode($chapters, true))
+$probe = json_parse(run_argv_must(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_name,width,height,pix_fmt", "-of", "json", $out]))
+$res = {out: $out, seconds: $len, parts: len($parts), recordings: $recordings, encode_s: monotonic() - $t0, probe: $probe,
+  loudness: {lufs: $loud.input_i ?? nil, true_peak: $loud.input_tp ?? nil, target: $TARGET_I}}
+write_file(path_join($run, "build.json"), json_encode($res, true))
+print(json_encode($res))

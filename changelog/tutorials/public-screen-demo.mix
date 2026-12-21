@@ -1,0 +1,47 @@
+-- Demo: Public Screen, the desktop that teaches in place (Mark, 2026-12-07).
+-- Records on media desk (the anonymous demo desk) once it runs a gold with the new
+-- OSD (#532: size large, edge center, highlight, arrow, step). Nobody sits at
+-- media desk, so the human's moves are played by this script on the human's
+-- controls (prefs.set, gallery.execute), and the video says so on screen.
+-- Every item is hidden in cleanup and the colour scheme is restored.
+{
+  id: "public-screen-demo",
+  title: "Public Screen: the desktop teaches, in place",
+  covers: ["apps/osd", "libraries/viu/src/app_host/osd.rs", "docs/docs/spec/bus/osd.md", "docs/docs/spec/bus/pubscreen.md"],
+  apps: ["prefs"],
+  target: {app_id: "dev.mixos.prefs"},
+  max_seconds: 170,
+  setup: [["prefs", "prefs.show", {}], ["prefs", "prefs.page.open", {page: "appearance"}], ["prefs", "prefs.set", {key: "appearance.scheme", value: "mono"}]],
+  steps: [
+    {id: "title", say: "This is MixViu's Public Screen: the desktop itself teaching you, live, on the real apps, and checking what you did.",
+      do: [["osd", "!osd.show", {id: "ps-title", scene: {kind: "title", size: "large", text: "Public Screen"},
+             anchor: {output: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "output"]}}, edge: "center"},
+             backing: "none", pointer_input: false, enter: "pop", exit: "fade", duration_ms: 20000}]], hold: 3.0},
+    {id: "untitle", say: "Everything you'll see is drawn by the compositor, over ordinary apps, from Bus calls. No app was changed to allow it.",
+      do: [["osd", "!osd.hide", {id: "ps-title"}],
+           ["osd", "!osd.show", {id: "ps-chip", scene: {kind: "card", title: "Public Screen · Guide", text: "Claude leads · a person does", width: 520, height: 96},
+             anchor: {output: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "output"]}}, edge: "top", margin: 16}, enter: "down", exit: "up", duration_ms: 160000}]], hold: 1.2},
+    {id: "point", say: "A lesson points at the real control. Here, Settings, Appearance, the Ocean colour scheme: a ring around the exact control, and the instruction underneath.",
+      do: [["osd", "!osd.show", {id: "ps-ring", scene: {kind: "highlight", rect: {
+               x: {pick: {app: "prefs", cmd: "prefs.ui.tree", args: {label: "Ocean", exact: true, role: "RadioButton"}, path: ["nodes", 0, "rect", 0]}},
+               y: {pick: {app: "prefs", cmd: "prefs.ui.tree", args: {label: "Ocean", exact: true, role: "RadioButton"}, path: ["nodes", 0, "rect", 1]}},
+               w: 80, h: 28}},
+             anchor: {window: {pick: {app: "prefs", cmd: "prefs.widgets", path: [0, "window"]}}}, enter: "fade", exit: "fade", duration_ms: 30000}],
+           ["osd", "!osd.show", {id: "ps-say", scene: {kind: "title", text: "Step 1: pick the Ocean colour scheme", width: 900, height: 80},
+             anchor: {output: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "output"]}}, edge: "bottom", margin: 72}, enter: "up", exit: "down", duration_ms: 30000}]], hold: 2.0},
+    {id: "human", say: "Now it waits for the person. On this demo desk nobody is sitting here, so a script plays the person's click, through the same control a hand would use.",
+      do: [["osd", "!osd.update", {id: "ps-say", scene: {kind: "title", text: "The person's move (played by a script on this demo desk)", width: 900, height: 80}, duration_ms: 30000}],
+           ["prefs", "!prefs.set", {key: "appearance.scheme", value: "ocean"}]], hold: 1.6},
+    {id: "check", say: "The lesson doesn't trust a click position. It reads Settings' own state: the scheme is now Ocean, so the step passes.",
+      do: [["osd", "!osd.hide", {id: "ps-ring"}],
+           ["osd", "!osd.update", {id: "ps-say", scene: {kind: "title", text: "Checked: Settings reports scheme = Ocean", width: 900, height: 80}, duration_ms: 30000}]], hold: 1.8},
+    {id: "private", say: "And a Private Screen is the opposite: banking, passwords, medical records. Private is the default; nothing is shared with an agent until its owner shares it.",
+      do: [["osd", "!osd.show", {id: "ps-private", scene: {kind: "card", size: "large", title: "Private Screen", text: "No agent may watch or act. Coming next.", width: 1000, height: 200},
+             anchor: {output: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "output"]}}, edge: "center"}, enter: "pop", exit: "fade", duration_ms: 30000}]], hold: 2.4},
+    {id: "end", say: "Guide, Pair and Contest: people and agents, visible on one desktop, every step checked. Come and build it with us.",
+      do: [["osd", "!osd.hide", {id: "ps-private"}], ["osd", "!osd.hide", {id: "ps-say"}], ["osd", "!osd.hide", {id: "ps-chip"}]], hold: 1.6}
+  ],
+  cleanup: [["osd", "osd.hide", {id: "ps-title", exit: nil}], ["osd", "osd.hide", {id: "ps-chip", exit: nil}], ["osd", "osd.hide", {id: "ps-ring", exit: nil}],
+            ["osd", "osd.hide", {id: "ps-say", exit: nil}], ["osd", "osd.hide", {id: "ps-private", exit: nil}],
+            ["prefs", "prefs.set", {key: "appearance.scheme", value: "mono"}]]
+}

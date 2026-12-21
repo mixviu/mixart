@@ -1,0 +1,73 @@
+-- One tutorial take on media desk for the av engine (Mark, 2026-11-27: media runs
+-- on media desk; Fable: takes on media desk only, never primary desk). Promoted from the
+-- 2026-11-20 Adventure's tools/take.mix, without the ffmpeg assemble step:
+-- under engine av, render-av.mix reads the take's video.vfl directly.
+--   mix take-media-desk.mix --tutorial /abs/t.mix --out RUN/takes/NAME [--mode record|stills|auto]
+-- 1. narrate.mix (on this host, or on media desk with its own key under tts_host)
+-- 2. push run.mix, the tutorial folder and narration.json into media desk
+-- 3. run.mix inside media desk's session (media-desk.mix run): the compositor records
+-- 4. pull the take directory back (actions.jsonl, take.json, video.vfl)
+-- run.mix refuses to type into or close a Term tab that existed before the take.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {tutorial: {arg: true}, out: {arg: true}, mode: {arg: true}})
+if len($o.errors) > 0 or len($o.rest) > 0 or $o.opts.tutorial == nil or $o.opts.out == nil then raise("USAGE", "take-media-desk.mix --tutorial /abs/t.mix --out RUN/takes/NAME [--mode record|stills|auto]") end
+$here = dirname(script_path())
+$mix = "/opt/mix/bin/mix"
+$tut = realpath($o.opts.tutorial)
+if $tut == nil then raise("TUTORIAL", "no such tutorial") end
+$local = $o.opts.out
+$name = basename($local)
+$desk = "/var/tmp/adv/take-" .. $name
+$tools = "/var/tmp/adv/tools-" .. $name
+$d7 = path_join($here, "media-desk.mix")
+
+fn d7($argv, $t)
+  $r = run_argv(concat(["/opt/mix/bin/mix", path_join(dirname(script_path()), "media-desk.mix")], $argv), {timeout: $t})
+  if $r.exit_code != 0 then raise("MEDIA_DESK", join($argv, " ") .. " rc " .. to_string($r.exit_code) .. ": " .. trim($r.stderr)) end
+  return $r
+end
+
+-- media desk is the anon demo desk (Mark, 2026-11-27): refuse to record while its
+-- session home holds sensitive state (Fable: refuse on state, not script text).
+$hc = run_argv([$mix, path_join($here, "media-service.mix"), "homecheck"], {timeout: 180})
+if $hc.exit_code != 0 then raise("MEDIA_DESK_HOME", "media_desk session home is not clean, no take recorded: " .. trim($hc.stdout) .. trim($hc.stderr)) end
+run_argv_must(["rm", "-rf", $local])
+run_argv_must(["mkdir", "-p", $local])
+print(trim(run_argv_must([$mix, path_join($here, "narrate.mix"), "--tutorial", $tut, "--out", $local], {timeout: 600})))
+
+run_argv([$mix, $d7, "rm", $desk], {timeout: 120})
+run_argv([$mix, $d7, "rm", $tools], {timeout: 120})
+d7(["mkdir", $desk], 60)
+d7(["mkdir", $tools], 60)
+d7(["push", path_join($here, "run.mix"), $tools .. "/run.mix"], 120)
+-- the tutorial and any {read_file: NAME} companions in its folder
+$tdir = dirname($tut)
+for $f in ls($tdir)
+  $p = path_join($tdir, $f)
+  if is_file($p) and stat($p).size < 4000000 then d7(["push", $p, $tools .. "/" .. $f], 120) end
+end
+write_file(path_join($local, basename($tut)), $config.tutorial($tut, $private))
+d7(["push", path_join($local, basename($tut)), $tools .. "/" .. basename($tut)], 120)
+d7(["push", path_join($local, "narration.json"), $desk .. "/narration.json"], 120)
+
+$t0 = monotonic()
+-- run.mix runs as a named Bus citizen so the OSD accepts its calls (a plain
+-- script is refused UNAUTHENTICATED); --serve takes no script arguments, so
+-- the options travel in run.opts.json beside it (2026-12-07).
+write_file(path_join($local, "run.opts.json"), json_encode({tutorial: $tools .. "/" .. basename($tut), out: $desk, mode: $o.opts.mode ?? "record"}))
+d7(["push", path_join($local, "run.opts.json"), $tools .. "/run.opts.json"], 120)
+$citizen = "take-" .. re_replace(lower($name), "[^a-z0-9-]", "-")
+$r = run_argv([$mix, $d7, "run", "--serve", $tools .. "/run.mix", "--name", $citizen], {timeout: 900})
+write_file(path_join($local, "desk-run.log"), $r.stdout .. "\n--- stderr\n" .. $r.stderr)
+print("media_desk run rc " .. to_string($r.exit_code) .. " in " .. to_string(round(monotonic() - $t0)) .. " s")
+if $r.exit_code != 0 then
+  eprint(trim($r.stderr))
+  exit(1)
+end
+d7(["pull", $desk, $local], 1800)
+if not is_file(path_join($local, "take.json")) then raise("TAKE", "no take.json pulled from media_desk") end
+$take = read_json(path_join($local, "take.json"))
+print(json_encode({take: $local, ok: $take.ok, mode: $take.mode, steps: $take.steps, wall_s: $take.wall_s, vfl: is_dir(path_join($local, "video.vfl"))}))
+if not $take.ok then exit(1) end

@@ -1,0 +1,138 @@
+<!doctype html>
+<!-- MixViu 60-second introduction, fully animated (episode.mix animate: true).
+     Built with media/pipeline/build.mix: copy this folder to media/runs/intro/
+     and run build.mix --run there. Facts: ~/Projects/mixviu/docs/architecture.md
+     "What MixViu is". Logo: share/brand/logos/alien-cyclops.svg (inlined so the
+     ring can draw itself and the eye can blink). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MixViu introduction</title>
+<link rel="stylesheet" href="deck.css">
+<link rel="stylesheet" href="anim.css">
+<style>
+section.on{display:flex;flex-direction:column;justify-content:center;padding-bottom:90px}
+.center{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;text-align:center;padding-bottom:30px}
+.logo{width:300px;height:300px;overflow:visible;filter:drop-shadow(0 30px 60px rgba(242,70,70,.28))}
+.mini{width:40px;height:40px;vertical-align:middle}
+.hero{font-size:150px;font-weight:700;letter-spacing:-.03em;line-height:1;margin-top:34px}
+.hero span{color:var(--accent)}
+.hero span.underline-draw{color:var(--text)}
+.sub{font-size:42px;color:var(--muted);margin-top:30px;max-width:1250px;line-height:1.3}
+.engines{display:grid;grid-template-columns:repeat(4,1fr);gap:26px;margin-top:36px}
+.eng{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:34px 30px;min-height:380px}
+.eng .n{font-family:var(--mono);font-size:54px;color:var(--accent);font-weight:600}
+.eng .r{font-size:24px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:8px 0 18px}
+.eng p{font-size:30px;line-height:1.4}
+.who{display:flex;flex-direction:column;gap:16px}
+.shots{display:grid;grid-template-columns:1.25fr 1fr;grid-template-rows:1fr 1fr;gap:22px;margin-top:20px;height:560px}
+.shots .shot{height:100%}
+.shots .shot img{width:100%;height:100%;object-fit:cover;object-position:top left}
+.shots .a{grid-row:1 / span 2}
+.badge{position:absolute;left:14px;bottom:14px;background:rgba(10,14,20,.86);border:1px solid var(--line);border-radius:10px;padding:6px 14px;font-size:22px;z-index:2}
+.closing{font-family:var(--mono);font-size:34px;color:var(--text);margin-top:30px}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <g id="cyclops">
+      <g transform="translate(256 256) scale(1.3) translate(-256 -256)">
+        <path d="M320.00 382.76A142 142 0 1 0 192.00 382.76" fill="none" stroke="#000000" stroke-width="74.15" stroke-linecap="round"/>
+        <path d="M320.00 382.76A142 142 0 1 0 192.00 382.76" fill="none" stroke="#FFFFFF" stroke-width="68" stroke-linecap="round"/>
+        <circle cx="256" cy="256" r="49.08" fill="#000000"/><circle cx="256" cy="256" r="46" fill="#FF0000"/>
+      </g>
+    </g>
+  </defs>
+</svg>
+
+<section id="hello" class="norail">
+  <div class="center">
+    <svg class="logo" viewBox="0 0 512 512">
+      <g transform="translate(256 256) scale(1.3) translate(-256 -256)">
+        <path class="draw" style="--len:770" d="M320.00 382.76A142 142 0 1 0 192.00 382.76" fill="none" stroke="#000000" stroke-width="74.15" stroke-linecap="round"/>
+        <path class="draw" style="--len:770" d="M320.00 382.76A142 142 0 1 0 192.00 382.76" fill="none" stroke="#FFFFFF" stroke-width="68" stroke-linecap="round"/>
+        <g data-b="0" data-delay="1.0" data-anim="pop" style="transform-box:fill-box;transform-origin:center">
+          <g class="blink"><circle cx="256" cy="256" r="49.08" fill="#000000"/><circle cx="256" cy="256" r="46" fill="#FF0000"/></g>
+        </g>
+      </g>
+    </svg>
+    <div class="hero" data-b="1" data-anim="zoom"><span class="underline-draw">Mix<span>Viu</span></span></div>
+    <div class="sub" data-b="1" data-delay="0.6" data-anim="wipe">an agent-first desktop, where people and AI agents use the same surfaces</div>
+  </div>
+</section>
+
+<section id="engines" class="norail">
+  <div class="kicker" data-b="0" data-anim="left"><svg class="mini" viewBox="0 0 512 512"><use href="#cyclops"/></svg>MixViu</div>
+  <h1 data-b="0" data-delay="0.15" data-anim="left">Four engines, one repository</h1>
+  <div class="engines">
+    <div class="eng" data-b="0" data-delay="0.6" data-anim="flip"><div class="n">mix</div><div class="r">shell &amp; language</div><p>Login shell, REPL and scripts. Structured values, not text streams. App behaviour is written in Mix.</p></div>
+    <div class="eng" data-b="0" data-delay="2.6" data-anim="flip"><div class="n">mixd</div><div class="r">headless host</div><p>Runs Mix services as Bus citizens on servers. No display code.</p></div>
+    <div class="eng" data-b="1" data-anim="flip"><div class="n">viud</div><div class="r">compositor</div><p>The Wayland compositor: rendering, input, capture, windows and outputs.</p></div>
+    <div class="eng" data-b="1" data-delay="1.6" data-anim="flip"><div class="n">viu</div><div class="r">toolkit</div><p>Widgets and scenes. Scene files describe layout; Mix behaviours decide.</p></div>
+  </div>
+</section>
+
+<section id="bus" class="norail">
+  <div class="kicker" data-b="0" data-anim="left"><svg class="mini" viewBox="0 0 512 512"><use href="#cyclops"/></svg>MixViu</div>
+  <h1 data-b="0" data-delay="0.15" data-anim="left">One Bus, one way in</h1>
+  <div class="flow" style="margin-top:50px;gap:26px">
+    <div class="who">
+      <div class="node" style="font-size:28px" data-b="0" data-delay="0.5" data-anim="left">Menu</div>
+      <div class="node" style="font-size:28px" data-b="0" data-delay="0.85" data-anim="left">Shortcut</div>
+      <div class="node" style="font-size:28px" data-b="0" data-delay="1.2" data-anim="left">Command line</div>
+      <div data-b="1" data-anim="drop"><div class="node a glow" style="font-size:28px">AI agent</div></div>
+    </div>
+    <div class="arrow" style="font-size:56px" data-b="0" data-delay="1.8">→</div>
+    <div class="node a" style="font-size:30px;padding:26px 30px" data-b="0" data-delay="2.2" data-anim="pop"><b>every app</b><span class="mono">&lt;app&gt;.actions</span><br><span class="mono">&lt;app&gt;.execute {id, params}</span></div>
+    <div class="arrow" style="font-size:56px" data-b="0" data-delay="3.2">→</div>
+    <div class="node g" style="font-size:30px;padding:26px 30px" data-b="0" data-delay="3.6" data-anim="pop"><b>same result</b>the same action,<br>the same checks</div>
+  </div>
+  <p class="caption" data-b="1" data-delay="0.8" data-anim="wipe" style="margin-top:40px;font-size:30px">Agents don't screen-scrape. They list an app's actions and run them, exactly as a person's click does.</p>
+</section>
+
+<section id="desk" class="norail">
+  <div class="kicker" data-b="0" data-anim="left"><svg class="mini" viewBox="0 0 512 512"><use href="#cyclops"/></svg>MixViu</div>
+  <h1 data-b="0" data-delay="0.15" data-anim="left">A real desktop, written in Mix</h1>
+  <div class="shots">
+    <div class="shot a kb" data-b="0" data-delay="0.4" data-anim="pop"><img src="assets/ced.png"><span class="badge">Editor · live Markdown preview</span></div>
+    <div class="shot kb" data-b="0" data-delay="2.2" data-anim="right"><img src="assets/dopus.png"><span class="badge">DOpus file manager</span></div>
+    <div class="shot kb" data-b="0" data-delay="4.4" data-anim="right"><pre class="term" aria-label="Example Monitor process list" style="background:#202020;color:#eee;padding:1.2em;margin:0;line-height:1.6">Monitor · This node
+
+NAME        PID  CPU ↑  MEMORY
+mix         412   0.0%  18 MiB
+viu         530   0.4%  33 MiB
+viud        227   1.2%  72 MiB</pre><span class="badge">System monitor</span></div>
+  </div>
+</section>
+
+<section id="built" class="norail">
+  <div class="kicker" data-b="0" data-anim="left"><svg class="mini" viewBox="0 0 512 512"><use href="#cyclops"/></svg>MixViu</div>
+  <h1 data-b="0" data-delay="0.15" data-anim="left">One person, a team of AI agents</h1>
+  <div class="row" style="margin-top:30px">
+    <div class="card col" data-b="0" data-delay="0.4" data-anim="pop"><div class="stat"><span class="count" data-to="1" data-delay="0.6">0</span><small>human maintainer</small></div></div>
+    <div class="card col" data-b="0" data-delay="1.8" data-anim="pop"><div class="stat acc"><span class="count" data-to="2" data-delay="2.0">0</span><small>independent model reviews per change</small></div></div>
+    <div class="card col" data-b="0" data-delay="3.2" data-anim="pop"><div class="stat ok"><span class="count" data-to="29" data-delay="3.4">0</span><small>merges on 13 November alone</small></div></div>
+  </div>
+  <ul class="list g" style="margin-top:36px">
+    <li data-b="1" data-anim="wipe">Every change gated on build servers and tested on real desks</li>
+    <li data-b="1" data-delay="1.0" data-anim="wipe">Rust for the native foundations; apps move to Rust only after a measured performance failure</li>
+  </ul>
+</section>
+
+<section id="follow" class="norail">
+  <div class="center">
+    <svg class="logo" viewBox="0 0 512 512" style="width:230px;height:230px" data-b="0" data-anim="spin"><use href="#cyclops"/></svg>
+    <div class="hero" style="font-size:110px" data-b="0" data-delay="0.5" data-anim="zoom">Mix<span>Viu</span></div>
+    <div class="sub" data-b="0" data-delay="1.2" data-anim="wipe">A new episode every day: the changelog, live demos and a tutorial.</div>
+    <div class="closing" data-b="0" data-delay="2.0" data-anim="up">github.com/mixviu/mixviu</div>
+  </div>
+</section>
+
+<script>
+window.DECK = {brand: "", rail: [], covers: {}, seq: ["hello", "engines", "bus", "desk", "built", "follow"]};
+</script>
+<script src="deck.js"></script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+-- Gather the facts for one daily episode into RUN/facts.json.
+--   mix gather.mix --run DIR [--since ISO] [--until ISO]
+-- Default window: the 24 hours before the run started (local midnight to
+-- midnight when the timer fires just after midnight). Facts:
+--   merges  PRs merged to mixviu/mixviu main in the window, oldest first:
+--           number, title, body (first 4 KB), merged_at, sha, additions,
+--           deletions, files [{path, additions, deletions}], in_gold
+--   queue   every open PR (number, title, draft, updated_at, labels)
+--   queue_counts  {open, primary desk (labelled primary desk or batch, not primary desk-hold: tonight's batch), held, other}
+--   gold    the newest gold receipt (sha, time) from the hub's gold state
+--   takes   tutorial takes recorded in the window under RUN/takes
+--   catchup earlier PRs owed a live demo (catchup.mix): number, from_date,
+--           reason, title, body, sha, in_gold (media desk runs it now)
+-- Nothing here interprets text; the author agent reads facts.json.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {run: {arg: true}, since: {arg: true}, until: {arg: true}})
+$run = $o.opts.run
+if $run == nil then
+  eprint("usage: gather.mix --run DIR [--since ISO] [--until ISO]")
+  exit(64)
+end
+$repo = "mixviu/mixviu"
+$now = time()
+$until = $o.opts.until ?? date_format($now, "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+$since = $o.opts.since ?? date_format($now - 86400, "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+$u_epoch = date_parse($until)
+$s_epoch = date_parse($since)
+run_argv_must(["git", "-C", $private.source_root, "fetch", "-q", "origin"])
+-- Plain gh is Mark's login, which primary desk (the nightly's orchestrator since
+-- 2026-11-27) can't use; fall back to the mixviu-agent App token for reads.
+fn gh_json($argv)
+  $r = run_argv(concat(["gh"], $argv), {timeout: 120})
+  if $r.exit_code == 4 then $r = run_argv(concat(["/opt/mix/bin/mix", path_join($private.hub_root, "_bin/gh_agent.mix"), "gh"], $argv), {timeout: 120}) end
+  if $r.exit_code != 0 then raise("GH", "gh " .. join($argv, " ") .. ": " .. trim($r.stderr)) end
+  return json_parse($r.stdout)
+end
+
+-- gold: the receipt with the newest passed desk install (each desk entry's
+-- own "time"), never file mtime: a later edit to an old receipt (a field
+-- added on 2026-11-26) made mtime name the wrong gold. A receipt with no
+-- passed desk install time falls back to mtime, ranked below any timed one.
+$gold = nil
+$gdir = path_join($private.hub_root, "_var/gold")
+$newest = -1
+$timed = false
+for $f in glob($gdir + "/*.json")
+  $j = {}
+  try
+    $j = json_parse(read_file($f))
+  catch $e
+    eprint("gather: unreadable gold receipt " .. $f)
+  end
+  $t = nil
+  for $k in keys($j)
+    $d = $j[$k]
+    if starts_with(to_string($k), "desk") and type($d) == "map" and $d.check_ok == true and type($d.time) == "string" then
+      $e = date_parse($d.time)
+      if $t == nil or $e > $t then $t = $e end
+    end
+  end
+  if $t != nil and (not $timed or $t > $newest) then
+    $timed = true
+    $newest = $t
+    $gold = {sha: replace(basename($f), ".json", ""), installed_epoch: $t}
+  elif $t == nil and not $timed and stat($f).mtime > $newest then
+    $newest = stat($f).mtime
+    $gold = {sha: replace(basename($f), ".json", ""), installed_epoch: $newest}
+  end
+end
+-- nightly.mix (2026-11-30) records the gold media desk actually runs (by viud
+-- hash) whatever its result; it outranks the newest receipt, which may be a
+-- staging desk-only ship. Unknown (a dev build, no match) marks nothing in gold.
+$gj = path_join($o.opts.run, "gold.json")
+if is_file($gj) then
+  $n = json_parse(read_file($gj))
+  $observed = $n.media_desk_gold ?? $n[$private.media_host .. "_gold"]
+  $gold = if $observed != nil then {sha: $observed, installed_epoch: stat($gj).mtime, from: "nightly media_desk"} else nil end
+end
+
+$list = gh_json(["pr", "list", "-R", $repo, "--base", "main", "--state", "merged", "--limit", "200",
+  "--search", "merged:" + date_format($s_epoch, "%Y-%m-%dT%H:%M:%SZ", {utc: true}) + ".." + date_format($u_epoch, "%Y-%m-%dT%H:%M:%SZ", {utc: true}),
+  "--json", "number,title,body,additions,deletions,files,mergeCommit,mergedAt"])
+$merges = []
+for $p in $list
+  $merged = date_parse($p.mergedAt)
+  if $merged < $s_epoch or $merged >= $u_epoch then continue end
+  $sha = $p.mergeCommit.oid
+  $in_gold = false
+  if $gold != nil then
+    -- merged commit is in gold when it is an ancestor of (or equal to) the gold sha
+    $r = run_argv(["git", "-C", $private.source_root, "merge-base", "--is-ancestor", $sha, $gold.sha])
+    $in_gold = $r.exit_code == 0
+  end
+  push($merges, {number: $p.number, title: $p.title, body: substr($p.body ?? "", 0, 4096), merged_at: $p.mergedAt,
+    epoch: $merged, sha: $sha, additions: $p.additions, deletions: $p.deletions,
+    files: map($p.files, fn($f) = {path: $f.path, additions: $f.additions, deletions: $f.deletions}), in_gold: $in_gold})
+end
+$merges = sort_by($merges, fn($m) = $m.epoch)
+
+-- Every open PR with its labels (2026-12-06: a 50 cap and no labels gave the
+-- 5 Dec closing line a loose "thirty-six open"). queue_counts.primary desk is the
+-- nightly batch rule: labelled primary desk or batch, and not primary desk-hold.
+$queue = map(gh_json(["pr", "list", "-R", $repo, "--state", "open", "--limit", "500", "--json", "number,title,isDraft,updatedAt,labels"]),
+  fn($p) = {number: $p.number, title: $p.title, draft: $p.isDraft, updated_at: $p.updatedAt, labels: map($p.labels, fn($l) = $l.name)})
+$qc = {open: len($queue), primary_desk: 0, held: 0, other: 0}
+for $q in $queue
+  if contains($q.labels, $private.hold_label) then
+    $qc.held = $qc.held + 1
+  elif contains($q.labels, $private.batch_label) or contains($q.labels, "batch") then
+    $qc.primary_desk = $qc.primary_desk + 1
+  else
+    $qc.other = $qc.other + 1
+  end
+end
+
+$takes = []
+for $t in glob(path_join($run, "takes/*/take.json"))
+  $j = json_parse(read_file($t))
+  push($takes, {dir: dirname($t), tutorial: $j.tutorial, ok: $j.ok, mp4: if is_file(path_join(dirname($t), "take.mp4")) then path_join(dirname($t), "take.mp4") else nil end})
+end
+
+-- Catch-up (Mark, 2026-12-11): PRs an earlier episode described but could
+-- not demo live (catchup.mix). Each gets a demo in a "Catch-up from DATE"
+-- section when media desk now runs it (in_gold); never a second changelog entry.
+$catchup = []
+for $c in require(path_join(dirname(script_path()), "catchup.mix")).pending()
+  $pv = {}
+  try
+    $pv = gh_json(["pr", "view", to_string($c.number), "-R", $repo, "--json", "title,body,mergeCommit"])
+  catch $e
+    eprint("gather: catch-up #" .. to_string($c.number) .. ": " .. to_string($e))
+  end
+  $csha = ($pv.mergeCommit ?? {}).oid
+  if $csha == nil and $c.via != nil then
+    try
+      $csha = (gh_json(["pr", "view", to_string($c.via), "-R", $repo, "--json", "mergeCommit"]).mergeCommit ?? {}).oid
+    catch $e
+      eprint("gather: catch-up via #" .. to_string($c.via) .. ": " .. to_string($e))
+    end
+  end
+  $cin = $gold != nil and $csha != nil and run_argv(["git", "-C", $private.source_root, "merge-base", "--is-ancestor", $csha, $gold.sha]).exit_code == 0
+  push($catchup, {number: $c.number, from_date: $c.from_date, reason: $c.reason, via: $c.via, title: $pv.title ?? "", body: substr($pv.body ?? "", 0, 4096), sha: $csha, in_gold: $cin})
+end
+
+$paths = []
+for $m in $merges
+  for $f in $m.files
+    push($paths, $f.path)
+  end
+end
+$facts = {window: {since: $since, until: $until}, repo: $repo, merges: $merges, catchup: $catchup, queue: $queue, queue_counts: $qc, gold: $gold, takes: $takes,
+  totals: {merges: len($merges), files: len(unique($paths)),
+    additions: sum(map($merges, fn($m) = $m.additions)), deletions: sum(map($merges, fn($m) = $m.deletions))}}
+write_file(path_join($run, "facts.json"), json_encode($facts, true))
+print(json_encode({merges: len($merges), catchup: len($catchup), queue: len($queue), queue_counts: $qc, takes: len($takes), gold: if $gold == nil then nil else $gold.sha end}))

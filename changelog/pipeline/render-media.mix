@@ -1,0 +1,88 @@
+-- Render a run's native sources on media desk (Mark, 2026-11-27: the media pipeline
+-- runs on media desk; no ffmpeg there). The orchestrating host keeps the secrets
+-- (TTS, YouTube) and the run directory; media desk does the media work.
+--   mix render-media-desk.mix --run DIR [--out-kind webm|mp4] [--av PATH] [--av-sha256 HEX] [--cpu N] [--mem BYTES] [--keep] [--chapters]
+--   (--chapters: render-av.mix embeds the youtube.json chapter list; needs an av with chapter support)
+-- 1. stage DIR (minus the ffmpeg outputs) to media desk at /var/tmp/adv-render-<name>
+-- 2. rebind the run's absolute paths to the staged copy
+-- 3. render-av.mix there as uid 1002 in a transient unit (MemoryMax 14G):
+--    plan, av render, av probe, verify_probe, verify_audio
+-- 4. pull back episode.<kind> and the av/ receipts (not the part VFLs/WAVs)
+-- Exits non-zero, with the remote reason, if any stage fails. Nothing runs
+-- on the local host but ssh/scp.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {run: {arg: true}, "out-kind": {arg: true}, av: {arg: true}, "av-sha256": {arg: true}, cpu: {arg: true}, mem: {arg: true}, keep: {}, chapters: {}})
+if len($o.errors) > 0 or len($o.rest) > 0 or $o.opts.run == nil then raise("USAGE", "render-media-desk.mix --run DIR [--out-kind webm|mp4] [--av PATH] [--cpu N] [--mem BYTES] [--keep] [--chapters]") end
+$kind = $o.opts["out-kind"] ?? "webm"
+if not contains(["webm", "mp4"], $kind) then raise("AV_OUT", "--out-kind must be webm or mp4") end
+$filename = "episode." .. $kind
+$run = realpath($o.opts.run)
+if $run == nil then raise("RUN", "no run directory") end
+$out = path_join($run, $filename)
+if is_dir(path_join($run, "av")) or is_file($out) then raise("RUN", $run .. " already has av/ or " .. $filename .. "; use a fresh run") end
+$here = dirname(script_path())
+$host = $private.media_host
+$dest = "/var/tmp/adv-render-" .. basename($run)
+$pipe = "/var/tmp/adv-av-pipeline"
+$t0 = monotonic()
+
+fn say($s)
+  print(date_format(time(), "%H:%M:%S") .. " render-media_desk: " .. $s)
+end
+
+fn remote($src, $bind, $t)
+  $x = ssh_mix($private.media_host, $src, {bindings: $bind, timeout: $t})
+  if not $x.ok then raise("MEDIA_DESK", trim($x.stderr) .. " " .. trim($x.stdout)) end
+  return trim($x.stdout)
+end
+
+-- 0. the compared binary only (Fable, 2026-11-27): refuse an av whose digest differs
+if $o.opts["av-sha256"] != nil then
+  $got = remote("print(hash_file($a, \"sha256\"))", {a: $o.opts.av ?? "/opt/mix/bin/av"}, 120)
+  if $got != $o.opts["av-sha256"] then raise("AV_SHA", "media_desk av " .. ($o.opts.av ?? "/opt/mix/bin/av") .. " is " .. $got .. ", not the compared " .. $o.opts["av-sha256"]) end
+  say("av digest matches the compared binary")
+end
+-- 1. stage
+remote("run_argv_must([\"rm\", \"-rf\", $d]); run_argv_must([\"mkdir\", \"-p\", $d, $p])", {d: $dest, p: $pipe}, 120)
+$skip = ["episode.mp4", "episode.webm", "parts", "frames", "intro-frames", "chrome-profile", "metrics", "av", "assets", "deck-evidence", "scratch", "check"]
+$send = map(filter(ls($run), fn($e) = not contains($skip, $e)), fn($e) = path_join($run, $e))
+say("staging " .. to_string(len($send)) .. " entries to " .. $host .. ":" .. $dest)
+run_argv_must(concat(concat(["scp", "-q", "-r", "-o", "BatchMode=yes"], $send), [$host .. ":" .. $dest .. "/"]), {timeout: 3600})
+run_argv_must(["scp", "-q", "-o", "BatchMode=yes", path_join($here, "render-av.mix"), path_join($here, "av-plan.mix"), path_join($here, "changelog-config.mix"), $host .. ":" .. $pipe .. "/"], {timeout: 120})
+
+-- 2. rebind absolute paths, 3. render as uid 1002
+$src = "$orig = $o .. \"/\"
+$to = $d .. \"/\"
+for $f in walk($d)
+  if (ends_with($f, \".mix\") or ends_with($f, \".json\") or ends_with($f, \".jsonl\")) and stat($f).size < 8000000 then
+    $t = read_file($f)
+    if contains($t, $orig) then write_file($f, replace($t, $orig, $to)) end
+  end
+end
+run_argv_must([\"chown\", \"-R\", $uid .. \":\" .. $gid, $d, $p])
+$argv = [\"systemd-run\", \"--wait\", \"--pipe\", \"--collect\", \"--uid=\" .. $uid, \"--gid=\" .. $gid, \"--unit\", \"adv-render-\" .. to_string(floor(time())),
+  \"-p\", \"MemoryMax=14G\", \"-E\", \"HOME=\" .. $home, \"/opt/mix/bin/mix\", path_join($p, \"render-av.mix\"), \"--run\", $d, \"--av\", $av, \"--out\", path_join($d, $filename)]
+if $cpu != \"\" then $argv = concat($argv, [\"--cpu\", $cpu]) end
+if $mem != \"\" then $argv = concat($argv, [\"--mem\", $mem]) end
+if $chapters then $argv = concat($argv, [\"--chapters\"]) end
+$r = run_argv($argv, {timeout: 5400})
+print(json_encode({rc: $r.exit_code, err: substr($r.stderr, max(0, len($r.stderr) - 3000), 3000)}))"
+say("rendering on " .. $host)
+$res = json_parse(remote($src, {o: $run, d: $dest, p: $pipe, filename: $filename, av: $o.opts.av ?? "/opt/mix/bin/av", cpu: $o.opts.cpu ?? "", mem: $o.opts.mem ?? "", chapters: $o.opts.chapters ?? false, uid: $private.session_uid, gid: $private.session_gid, home: $private.operator_home}, 5600))
+
+-- 4. pull back what the orchestrator needs, even on failure (receipts explain it)
+run_argv_must(["mkdir", "-p", path_join($run, "av")])
+for $f in ["render.json", "chapters.json", "timeline.json", "render.stdout", "render.stderr"]
+  run_argv(["scp", "-q", "-o", "BatchMode=yes", $host .. ":" .. path_join($dest, "av/" .. $f), path_join($run, "av/" .. $f)], {timeout: 120})
+end
+if $res.rc != 0 then raise("RENDER", "media_desk render-av exit " .. to_string($res.rc) .. ": " .. $res.err) end
+run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $host .. ":" .. path_join($dest, $filename), $out], {timeout: 1800})
+$rj = read_json(path_join($run, "av/render.json"))
+if $rj.status != "verified" then raise("RENDER", "media_desk receipt status " .. to_string($rj.status)) end
+if not $o.opts.keep then remote("run_argv_must([\"rm\", \"-rf\", $d])", {d: $dest}, 300) end
+say("verified on " .. $host .. " in " .. to_string(round(monotonic() - $t0)) .. " s")
+$result = {ok: true, host: $host, seconds: $rj.seconds, render_s: $rj.render_s, out: $out, kept: if $o.opts.keep then $dest else nil end}
+if $kind == "webm" then $result.webm = $out end
+print(json_encode($result))

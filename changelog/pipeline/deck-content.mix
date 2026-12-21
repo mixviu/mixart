@@ -1,0 +1,75 @@
+-- Restore HTML card content into an authored deck.v1; fail closed on drift.
+-- mix deck-content.mix RUN [MIXVIU_SOURCE]; outputs deck.json/content-audit.json.
+-- Section ids associate documents only; conversion follows classes and DOM order.
+$run=$cli.args[0]
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$source=$cli.args[1] ?? env("MIXVIU_SOURCE", $private.source_root)
+$audit_only=($cli.args[2] ?? "") == "audit"
+$d=require(path_join($source,"apps/gallery/deck.mix"))
+$doc=read_json(path_join($run,"deck.json"))
+$h=require(path_join(dirname(script_path()),"deck-html.mix"))
+$html=read_file(path_join($run,"deck.html"))
+$sections=[]
+for $m in re_find($html,'(?s)<section\b([^>]*)>(.*?)</section>')
+  $ids=re_find($m.groups[0],'\bid="([^"]+)"')
+  if len($ids)!=1 then raise("SECTION_ID","each section needs an id") end
+  push($sections,{id:$ids[0].groups[0],html:$m.groups[1]})
+end
+if len($sections)==0 then raise("HTML","no sections found") end
+for $section in $sections
+  if len(filter($sections,fn($s)=$s.id==$section.id))!=1 then raise("SECTION_ID","duplicate "..$section.id) end
+  $ns=$h.parse_html($section.html)
+  if any($ns,fn($n)=$h.classes($n,"card")) and len(filter($doc.slides,fn($s)=$s.id==$section.id))!=1 then raise("SECTION_COVERAGE",$section.id) end
+end
+$audit=[]
+for $i=0 to len($doc.slides)-1
+  $slide=$doc.slides[$i]
+  $matches=filter($sections,fn($section)=$section.id==$slide.id)
+  if len($matches)==0 then continue end
+  $section=$matches[0].html
+  $ns=$h.parse_html($section)
+  $cards=filter(range(0,len($ns)-1),fn($id)=$h.classes($ns[$id],"card"))
+  $keys=[];$pending=["root"]
+  while len($pending)>0
+    $key=$pending[0];$pending=slice($pending,1)
+    if $slide.scene[$key].background=="#161d27" and $slide.scene[$key].radius==18 then push($keys,$key) else $pending=concat($slide.scene[$key].children ?? [],$pending) end
+  end
+  if len($cards)!=len($keys) then raise("CARD_COUNT",$slide.id) end
+  for $j=0 to len($cards)-1
+    $id=$cards[$j];$tree=$slide.scene[$keys[$j]];$tree.children=[];$previous=0
+    for $c in $h.children_elements($ns,$id)
+      $converted=$h.convert_node($ns,$c)
+      $gap=max([$previous,$converted.mt]);if $gap>0 then $tree.children=concat($tree.children,[{widget:"spacer",size:$gap}]) end
+      $t=$converted.tree
+      if $ns[$c].tag=="h3" then $t.color=if $h.classes($ns[$id],"before") then "#f2706b" elif $h.classes($ns[$id],"after") then "#5ad18a" else "#8d99a8" end end
+      $tree.children=concat($tree.children,[$t]);$previous=$converted.mb
+    end
+    if $previous>0 then $tree.children=concat($tree.children,[{widget:"spacer",size:$previous}]) end
+    $tree.gap=0
+    if $audit_only then $tree=$h.unpack($slide.scene,$keys[$j],$slide.build,$slide.steps-1) end
+    $expected=re_replace($h.source_text($ns,$id),"\\s+","")
+    $actual=re_replace($h.tree_text($tree),"\\s+","")
+    push($audit,{scene:$slide.id,card:$keys[$j],source:$h.plain($ns,$id,true),native:$h.tree_text($tree),text_equal:$expected==$actual})
+    $new=$h.flatten_build($tree,$keys[$j]);$slide.scene=merge($slide.scene,$new.nodes);$slide.build=merge($slide.build,$new.build)
+  end
+  $reachable={};$todo=["root"];$k=0
+  while $k<len($todo)
+    $id=$todo[$k];$k=$k+1
+    if $reachable[$id]==nil then $reachable[$id]=$slide.scene[$id];$todo=concat($todo,$slide.scene[$id].children ?? []) end
+  end
+  $slide.scene=$reachable;$build={};for $id in keys($slide.build) if $reachable[$id]!=nil then $build[$id]=$slide.build[$id] end end
+  $slide.build=$build;$doc.slides[$i]=$slide
+end
+$top_rows=0
+for $i=0 to len($doc.slides)-1
+  for $k in keys($doc.slides[$i].scene)
+    if $doc.slides[$i].scene[$k].widget=="row" and $doc.slides[$i].scene[$k].align=="start" then $doc.slides[$i].scene[$k].cross_align="start";$top_rows=$top_rows+1 end
+  end
+end
+print({explicit_top_rows:$top_rows})
+write_file(path_join($run,"content-audit.json"),json_encode($audit,true))
+if any($audit,fn($a)=not $a.text_equal) then raise("CONTENT_PARITY",json_encode(filter($audit,fn($a)=not $a.text_equal))) end
+print("HTML card content restored")
+if not $audit_only then write_file(path_join($run,"deck.json"),json_encode($doc,true)) end

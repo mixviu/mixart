@@ -1,0 +1,23 @@
+-- MixViu 60-second introduction: running order and narration.
+-- Spoken forms for mixd, viud and viu follow the lexicon proposals in
+-- _doc/2026-11-12-mixviu-daily-media.md (Mark to confirm).
+[
+  {kind: "deck", animate: true, scenes: [
+    {s: "hello", beats: [
+      "This is MixViu.",
+      "An agent-first desktop, where people and AI agents use the very same surfaces."]},
+    {s: "engines", beats: [
+      "It's four engines in one repository. Mix is the shell and the language, and mix dee runs headless services.",
+      "View dee is the Wayland compositor, and view is the toolkit that draws every app."]},
+    {s: "bus", beats: [
+      "Everything talks over one Bus. A menu, a shortcut or the command line all run an app's actions the same way.",
+      "So an AI agent does exactly what your click does: no screen scraping."]},
+    {s: "desk", beats: [
+      "And it's a real desktop today. An editor, a file manager, a terminal, settings and a system monitor, with their behaviour written in Mix."]},
+    {s: "built", beats: [
+      "One person builds it with a team of AI agents. Every change gets two independent reviews.",
+      "Then it's gated on build servers and tested on real desks."]},
+    {s: "follow", beats: [
+      "Follow along, with a new episode every day."]}
+  ]}
+]

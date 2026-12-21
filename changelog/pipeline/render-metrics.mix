@@ -1,0 +1,184 @@
+-- Render one held run twice, ffmpeg (build.mix) and native (render-av.mix),
+-- from the same retained sources on this host, and compare what each cost.
+--   mix render-metrics.mix [--run DIR] [--av PATH] [--to ADDR] [--relay HOST] [--no-mail] [--no-wait]
+-- --av PATH renders and probes with a dev av build (default /opt/mix/bin/av).
+-- Default run: media/runs/<yesterday>, the nightly's changelog date.
+-- Each render runs alone in a transient user unit (systemd-run --wait), so
+-- wall time, CPU time and peak memory come from cgroup accounting and cover
+-- every child process (ffmpeg, Chrome if any, av's chunk workers).
+-- Waits for mixviu-daily-episode.service to finish first. Copies the run
+-- twice under /var/tmp/render-metrics-DATE; the original run is only read.
+-- Results: WORK/metrics.json and WORK/metrics.txt, copied to the run's
+-- metrics/ dir, and mailed (send_mail through --relay: the legacy render host has no MTA).
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {run: {arg: true}, to: {arg: true}, relay: {arg: true}, from: {arg: true}, av: {arg: true}, "no-mail": {}, "no-wait": {}})
+if len($o.errors) > 0 or len($o.rest) > 0 then raise("USAGE", "render-metrics.mix [--run DIR] [--av PATH] [--to ADDR] [--relay HOST] [--no-mail] [--no-wait]") end
+$here = dirname(script_path())
+$mix = "/opt/mix/bin/mix"
+$date = date_format(time() - 86400, "%Y-%m-%d")
+$run = realpath($o.opts.run ?? path_join($config.runs($private), $date))
+if $run == nil then raise("RUN", "no run directory for " .. $date) end
+$date = basename($run)
+$to = $o.opts.to ?? $private.metrics_to
+$relay = $o.opts.relay ?? $private.metrics_relay
+$from = $o.opts.from ?? $private.metrics_from
+
+fn say($s)
+  print(date_format(time(), "%H:%M:%S") .. " " .. $s)
+end
+
+-- 1. Wait for the nightly to finish (it builds, uploads and prunes this run).
+if not $o.opts["no-wait"] then
+  $end = monotonic() + 4 * 3600
+  while monotonic() < $end
+    $s = trim(run_argv(["systemctl", "--user", "is-active", "mixviu-daily-episode.service"]).stdout)
+    if $s != "active" and $s != "activating" then break end
+    sleep(60)
+  end
+end
+if not is_file(path_join($run, "build.json")) then raise("RUN", $run .. " has no build.json: the nightly's ffmpeg build did not finish") end
+
+-- 2. Two private copies of the retained sources, without either render's outputs.
+$work = "/var/tmp/render-metrics-" .. $date
+if is_dir($work) then raise("WORK", $work .. " exists; move it aside") end
+$ff = path_join($work, "ffmpeg")
+$nat = path_join($work, "av")
+run_argv_must(["mkdir", "-p", $ff, $nat])
+$common = ["--exclude=/episode.mp4", "--exclude=/episode.webm", "--exclude=/av", "--exclude=/metrics", "--exclude=/scratch"]
+run_argv_must(concat(["rsync", "-a"], concat($common, ["--exclude=/parts", "--exclude=/frames", "--exclude=/intro-frames", "--exclude=/build.json", "--exclude=/build.log", $run .. "/", $ff .. "/"])), {timeout: 1800})
+run_argv_must(concat(["rsync", "-a"], concat($common, [$run .. "/", $nat .. "/"])), {timeout: 1800})
+-- native takes are signed with absolute input paths; rebind the copy's
+-- signature to its own paths (contents are verified again by native-deck.mix).
+for $d in split(trim(run_argv_must(["find", $ff, "-maxdepth", "2", "-name", "inputs.sha256"])), "\n")
+  if $d != "" then write_file($d, replace(read_file($d), $run .. "/", $ff .. "/")) end
+end
+
+-- 3. Measured renders.
+fn seconds_of($s)
+  $t = 0
+  for $m in re_find($s, "([0-9.]+)(h|min|ms|us|s)")
+    $v = to_number($m.groups[0])
+    $u = $m.groups[1]
+    $t = $t + (if $u == "h" then $v * 3600 elif $u == "min" then $v * 60 elif $u == "ms" then $v / 1000 elif $u == "us" then $v / 1000000 else $v end)
+  end
+  return $t
+end
+fn bytes_of($s)
+  $m = re_find($s, "([0-9.]+)([BKMGT])")
+  if len($m) == 0 then return nil end
+  $mult = {B: 1, K: 1024, M: 1048576, G: 1073741824, T: 1099511627776}
+  return round(to_number($m[0].groups[0]) * $mult[$m[0].groups[1]])
+end
+fn field($text, $name)
+  $m = re_find($text, $name .. ": *([^\n]+)")
+  return if len($m) > 0 then trim($m[0].groups[0]) else nil end
+end
+fn measured($label, $argv, $logfile, $props)
+  say("start " .. $label)
+  $r = run_argv(concat(["systemd-run", "--user", "--wait", "--collect", "-E", "MIXART_CHANGELOG_CONF=" .. $cli.path, "-p", "MemoryAccounting=yes", "-p", "IOAccounting=yes",
+    "--unit", "render-metrics-" .. $label .. "-" .. to_string(round(time())), "-p", "StandardOutput=file:" .. $logfile, "-p", "StandardError=file:" .. $logfile .. ".err"], concat($props, concat(["--"], $argv))), {timeout: 4 * 3600})
+  $summary = $r.stdout .. $r.stderr
+  $wall = seconds_of(field($summary, "Service runtime") ?? "")
+  $cpu = seconds_of(field($summary, "CPU time consumed") ?? "")
+  $res = {ok: $r.exit_code == 0 and contains($summary, "status=0/SUCCESS"), wall_s: $wall, cpu_s: $cpu,
+    avg_cores: if $wall > 0 then $cpu / $wall else nil end,
+    memory_peak_bytes: bytes_of(field($summary, "Memory peak") ?? ""),
+    io_read: field($summary, "IO bytes read"), io_written: field($summary, "IO bytes written"), systemd: trim($summary)}
+  say("end " .. $label .. " ok=" .. to_string($res.ok) .. " wall=" .. to_string(round($wall)) .. "s")
+  return $res
+end
+$nproc = to_number(trim(run_argv_must(["nproc"])))
+-- build.mix normally re-runs itself in its own systemd scope (its memory cap),
+-- which moves ffmpeg into a cgroup outside this unit: the 2026-11-24 run read
+-- 0 CPU minutes and 10 MiB. Put the same cap on the measured unit instead and
+-- tell build.mix it is already capped, so its children are counted here.
+$ff_cap = env("MIXVIU_MEDIA_MEM", "24G")
+$m_ff = measured("ffmpeg", [$mix, path_join($here, "build.mix"), "--run", $ff], path_join($work, "ffmpeg.log"),
+  ["-E", "MIXVIU_MEDIA_SCOPE=1", "-p", "MemoryMax=" .. $ff_cap, "-p", "MemorySwapMax=0"])
+$av_flag = if $o.opts.av != nil then ["--av", realpath($o.opts.av)] else [] end
+$m_av = measured("av", concat([$mix, path_join($here, "render-av.mix"), "--run", $nat], $av_flag), path_join($work, "av.log"), [])
+
+-- 4. Outputs, measured the same way for both (ffprobe/ebur128 here are
+-- measuring instruments on the media builder, not part of either render).
+fn probe($f)
+  if not is_file($f) then return nil end
+  $p = json_parse(run_argv_must(["ffprobe", "-v", "error", "-show_entries", "format=duration,bit_rate:stream=codec_name,width,height,avg_frame_rate,bit_rate", "-of", "json", $f], {timeout: 300}))
+  $l = run_argv(["ffmpeg", "-hide_banner", "-nostats", "-i", $f, "-vn", "-filter_complex", "ebur128=peak=true", "-f", "null", "-"], {timeout: 1800})
+  $e = $l.stderr
+  $lufs = re_find($e, "Integrated loudness:\\s*\\n\\s*I:\\s*(-?[0-9.]+) LUFS")
+  $lra = re_find($e, "LRA:\\s*(-?[0-9.]+) LU\\n")
+  $tp = re_find($e, "True peak:\\s*\\n\\s*Peak:\\s*(-?[0-9.]+) dBFS")
+  $size = stat($f).size
+  $dur = to_number($p.format.duration)
+  return {file: $f, bytes: $size, mib: $size / 1048576, duration_s: $dur, avg_kbps: $size * 8 / $dur / 1000,
+    streams: $p.streams,
+    lufs: if len($lufs) > 0 then to_number($lufs[-1].groups[0]) else nil end,
+    lra_lu: if len($lra) > 0 then to_number($lra[-1].groups[0]) else nil end,
+    true_peak_dbtp: if len($tp) > 0 then to_number($tp[-1].groups[0]) else nil end}
+end
+$o_ff = probe(path_join($ff, "episode.mp4"))
+$o_av = probe(path_join($nat, "episode.webm"))
+$av_receipt = if is_file(path_join($nat, "av/render.json")) then json_parse(read_file(path_join($nat, "av/render.json"))) else nil end
+$cmp = if $m_av.ok then run_argv(concat([$mix, path_join($here, "compare-av.mix"), $nat], $av_flag), {timeout: 1800}) else nil end
+$nightly = trim(run_argv(["journalctl", "--user", "-u", "mixviu-daily-episode.service", "--since", "-20h", "-o", "cat", "--no-pager"]).stdout)
+$nightly_line = re_find($nightly, "Consumed [^\n]+")
+$res = {run: $run, date: $date, host: hostname(), cores: $nproc, ffmpeg: {measure: $m_ff, output: $o_ff},
+  av: {measure: $m_av, output: $o_av, receipt: if $av_receipt != nil then $av_receipt.render else nil end},
+  compare: if $cmp != nil then {exit_code: $cmp.exit_code, out: trim($cmp.stdout), err: trim($cmp.stderr)} else nil end,
+  nightly_unit: if len($nightly_line) > 0 then $nightly_line[-1].match else nil end}
+
+-- 5. Report.
+fn n($v, $d)
+  if $v == nil then return "-" end
+  return to_string(round($v, $d))
+end
+fn gib($b)
+  return if $b == nil then "-" else n($b / 1073741824, 2) .. " GiB" end
+end
+fn ratio($a, $b)
+  return if $a == nil or $b == nil or $b == 0 then "-" else n($a / $b, 2) .. "x" end
+end
+fn row($name, $a, $b, $r)
+  return rpad($name, 26) .. rpad($a, 18) .. rpad($b, 18) .. $r
+end
+$fo = $o_ff ?? {}
+$ao = $o_av ?? {}
+$lines = [
+  "MixViu render comparison for the " .. $date .. " run, on " .. hostname() .. " (" .. to_string($nproc) .. " cores).",
+  "Both rendered from the same retained sources, one after the other, each in its own cgroup.",
+  "",
+  row("", "ffmpeg (MP4)", "native av (WebM)", "ffmpeg/av"),
+  row("render ok", to_string($m_ff.ok), to_string($m_av.ok), ""),
+  row("wall time", n($m_ff.wall_s / 60, 1) .. " min", n($m_av.wall_s / 60, 1) .. " min", ratio($m_ff.wall_s, $m_av.wall_s)),
+  row("CPU time", n($m_ff.cpu_s / 60, 1) .. " min", n($m_av.cpu_s / 60, 1) .. " min", ratio($m_ff.cpu_s, $m_av.cpu_s)),
+  row("average cores busy", n($m_ff.avg_cores, 1), n($m_av.avg_cores, 1), ""),
+  row("memory peak", gib($m_ff.memory_peak_bytes), gib($m_av.memory_peak_bytes), ratio($m_ff.memory_peak_bytes, $m_av.memory_peak_bytes)),
+  row("file size", n($fo.mib, 1) .. " MiB", n($ao.mib, 1) .. " MiB", ratio($fo.bytes, $ao.bytes)),
+  row("duration", n($fo.duration_s, 2) .. " s", n($ao.duration_s, 2) .. " s", ""),
+  row("average bitrate", n($fo.avg_kbps, 0) .. " kbps", n($ao.avg_kbps, 0) .. " kbps", ""),
+  row("loudness (target -14)", n($fo.lufs, 2) .. " LUFS", n($ao.lufs, 2) .. " LUFS", ""),
+  row("true peak", n($fo.true_peak_dbtp, 2) .. " dBTP", n($ao.true_peak_dbtp, 2) .. " dBTP", ""),
+  row("loudness range", n($fo.lra_lu, 1) .. " LU", n($ao.lra_lu, 1) .. " LU", ""),
+  row("IO read / written", ($m_ff.io_read ?? "-") .. " / " .. ($m_ff.io_written ?? "-"), ($m_av.io_read ?? "-") .. " / " .. ($m_av.io_written ?? "-"), "")]
+if $res.av.receipt != nil then
+  $rc = $res.av.receipt
+  $lines = concat($lines, ["", "av detail: " .. to_string($rc.frames_out) .. " frames out, " .. to_string($rc.frames_encoded) .. " encoded, " .. to_string($rc.repeats) .. " repeats (static frames sent as 'show previous'), " .. to_string($rc.chunks) .. " chunks, " .. to_string($rc.parallel_chunks) .. " in parallel, effective " .. n($rc.effective_fps, 1) .. " fps.",
+    "av stages (wall): video " .. n($rc.stages.video.wall_s, 0) .. " s, audio " .. n($rc.stages.audio.wall_s, 0) .. " s, input " .. n($rc.stages.input.wall_s, 1) .. " s, mux " .. n($rc.stages.mux.wall_s, 1) .. " s; scaling " .. to_string($rc.scaling.frames) .. " frames, " .. n($rc.scaling.sum_wall_s, 0) .. " s."])
+end
+if $res.compare != nil then $lines = concat($lines, ["", "compare-av (chapters, timeline, audio against the ffmpeg run): exit " .. to_string($res.compare.exit_code), $res.compare.out]) end
+if $res.nightly_unit != nil then $lines = concat($lines, ["", "Whole nightly unit (undercounts: takes and the ffmpeg build run in their own scopes): " .. $res.nightly_unit]) end
+$lines = concat($lines, ["", "Raw numbers: " .. path_join($run, "metrics/metrics.json")])
+$text = join($lines, "\n")
+write_file(path_join($work, "metrics.json"), json_encode($res, true))
+write_file(path_join($work, "metrics.txt"), $text)
+run_argv_must(["mkdir", "-p", path_join($run, "metrics")])
+write_file(path_join($run, "metrics/metrics.json"), json_encode($res, true))
+write_file(path_join($run, "metrics/metrics.txt"), $text)
+print($text)
+if not $o.opts["no-mail"] then
+  $m = send_mail({to: $to, from: $from, subject: "MixViu render comparison " .. $date .. ": ffmpeg vs native av" .. (if env("MIXVIU_METRICS_NOTE") != "" then " (" .. env("MIXVIU_METRICS_NOTE") .. ")" else "" end), body: $text}, {host: $relay})
+  if not $m.ok then raise("MAIL", "send_mail via " .. $relay .. " failed: " .. to_string($m.stderr)) end
+  say("mailed " .. $to .. " via " .. $relay)
+end

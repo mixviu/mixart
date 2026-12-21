@@ -1,0 +1,431 @@
+-- version: 0.3.0
+-- nightly.mix: midnight-cut gold to staging desk and media desk, then the daily episode
+-- (Mark, 2026-11-30: "a gold build ends up on media desk BEFORE the next changelog
+-- run"; Fable approved with changes the same day, rulings in
+-- _decisions/2026-11-27-media desk-pipeline.md). Fired by
+-- mixviu-daily-episode.timer at 02:06 on the nightly host.
+--   mix nightly.mix [--date YYYY-MM-DD] [--no-gold] [--dry-run] [-- EPISODE_ARGS...]
+-- 0. wait (2026-12-06): while the "Nightly batch DATE" PR is open, look every
+--    5 min until 03:06. If it merges, cut just after it. If it is still open,
+--    record it for catchup_batch.mix and publish any other merges.
+-- 1. cut: the merge commit of the newest PR merged before the cut (DATE+1
+--    00:00 local, or just after the batch merge; GitHub mergedAt, the clock
+--    gather.mix bounds the changelog with).
+-- 2. gold, decided by nightly_lib.mix plan():
+--    - interrupted: a media desk install of this cut started and never finished
+--      (the timer is Persistent and primary desk shares the hypervisor with media desk): no retry,
+--      urgent notice, episode only;
+--    - already / no-downgrade: media desk runs the cut or something newer;
+--    - media desk held (.hold), or staging desk held by a valid .hold (owner, reason,
+--      expiry <= 24 h) before it passed this commit: no gold; staging is
+--      never bypassed. A staging desk dev ship (.flag) does not block: gold
+--      replaces it (Fable 2026-12-18); a live staging desk ship lock gets 20 min,
+--      then staging desk-locked;
+--    - ship: gold_ship CUT gate relmix verdict fetch staging desk (skipped when
+--      staging desk already passed it), then, re-checked at that moment, the 03:30
+--      deadline (dropped 2026-12-06) and the hypervisor's foreground VT (tty4 = media desk visible: a viud
+--      restart there is a forced HDR modeset, the suspect path for the the hypervisor
+--      sync floods), then gold_ship CUT media desk --nightly.
+--    After media desk: media-service.mix preflight. A failed check or preflight
+--    rolls media desk back to the snapshot gold_ship took and re-checks it.
+--    secondary desk and primary desk never ship from here (primary desk is Mark's seat).
+-- 3. episode: episode.mix --date DATE --since LAST-CUT --until CUT whatever
+--    the gold result (_var/episode/last-cut moves on a clean episode). RUN/gold.json
+--    says which gold the demos ran on; any result but shipped/already sends a
+--    desk notification (urgent for interrupted or a failed rollback).
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {date: {arg: true}, "no-gold": {}, "dry-run": {}, "no-wait": {}, "batch-wait-until": {arg: true}, help: {short: "h"}})
+if $o.opts.help then
+  print("usage: mix nightly.mix [--date YYYY-MM-DD] [--no-gold] [--no-wait] [--batch-wait-until HH:MM] [--dry-run] [-- EPISODE_ARGS...]")
+  exit(0)
+end
+if len($o.errors) > 0 then
+  eprint("nightly.mix: refusing to run: " .. join($o.errors, "; "))
+  exit(2)
+end
+$hub = $private.hub_root
+$repo = $private.source_root
+$mix = "/opt/mix/bin/mix"
+$L = require("nightly_lib.mix")
+$G = require("nightly_gold.mix")
+$B = require("batch_episode.mix")
+$D7 = require(path_join($private.hub_root, $private.hub_policy_lib))
+$SL = require(path_join($private.hub_root, $private.hub_ship_lock_lib))
+-- media desk lock tokens for this run: one for its gold_ship's ship lock, one for
+-- the episode lock it hands to episode.mix (the configured ship-lock token variable).
+$sht = "nightly-ship-" .. uuid()
+$ept = "nightly-episode-" .. uuid()
+$holds_ep = false
+$ycfg = load_data(path_join(dirname(dirname(script_path())), "episode.conf.mix")).youtube ?? {}
+$dry = $o.opts["dry-run"] ?? false
+if not $dry and not $B.lock_run($hub, 6 * 3600) then
+  raise("LOCK", "an episode or batch catch-up still holds " .. $B.lock_path($hub))
+end
+$now = time()
+-- The previous local calendar day, also for a Persistent catch-up hours late
+-- (Astra, 2026-11-30: now - 6 h picked the unfinished day after 06:00).
+$date = $o.opts.date ?? date_format($now - 86400, "%Y-%m-%d")
+$run = path_join($hub, "media/runs/" .. $date)
+$cut = date_parse($date .. "T00:00:00+10:00") + 86400
+$cut_iso = date_format($cut, "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+$gfile = path_join($run, "gold.json")
+$prior = if is_file($gfile) then json_parse(read_file($gfile)) else nil end
+$g = {date: $date, cut: $cut_iso, started: date_format($now, "%Y-%m-%dT%H:%M:%SZ", {utc: true})}
+
+fn note($run, $g, $dry)
+  if $dry then return nil end
+  run_argv_must(["mkdir", "-p", $run])
+  write_file(path_join($run, "gold.json"), json_encode($g, true))
+end
+
+fn journal($hub, $line)
+  $j = path_join($hub, "_journal/" .. date_format(time(), "%Y-%m-%d") .. ".md")
+  write_file($j, (if is_file($j) then read_file($j) else "# " .. date_format(time(), "%Y-%m-%d") .. "\n\n" end) .. $line .. "\n")
+end
+
+fn hm_now() = to_number(date_format(time(), "%H")) * 60 + to_number(date_format(time(), "%M"))
+
+-- A desk dev flag in one line: "engine commit8 (age)", nil when none.
+fn flag_summary($path)
+  if not exists($path) then return nil end
+  $f = {}
+  try
+    $f = json_parse(read_file($path))
+  catch $e
+    return "unreadable " .. basename($path)
+  end
+  if type($f) != "map" then return "unreadable " .. basename($path) end
+  return ($f.engine ?? "?") .. " " .. substr($f.commit ?? "", 0, 8) .. " (installed " .. ($f.time ?? $f.files_time ?? "?") .. ")"
+end
+
+fn load($p) = if is_file($p) then json_parse(read_file($p)) else {} end
+
+-- The newest commit green_run.mix certified at or before $sha (nil: none).
+fn newest_green($hub, $repo, $sha)
+  $greens = []
+  $ghist = path_join($hub, "_var/green/history.jsonl")
+  if is_file($ghist) then
+    for $l in lines(read_file($ghist))
+      if trim($l) != "" then
+        $e = json_parse($l)
+        if $e.result == "green" then push($greens, $e.sha) end
+      end
+    end
+  end
+  for $c in reverse($greens)
+    if run_argv(["git", "-C", $repo, "merge-base", "--is-ancestor", $c, $sha], {timeout: 60}).exit_code == 0 then return $c end
+  end
+  return nil
+end
+
+-- 1. cut
+-- By PR mergedAt, as gather.mix does: the merge queue writes each commit when
+-- the PR enters the queue, so committer dates run ahead of the merge (#347:
+-- committed 12:47Z, merged 14:11Z) and a git --before cut picks the wrong tip.
+-- main changes by PR only, so the newest merge before the cut is main's tip.
+fn gh_json($argv) = $B.gh_json($hub, $argv)
+
+-- 0. wait for the nightly batch (Mark, 2026-12-06). The "Nightly batch DATE"
+-- PR merges hours after midnight (03:48 and 04:54 on 5/6 Dec); a midnight cut
+-- put each batch in the next date's video, and the 4 Dec video previewed the
+-- open batch, so the 5 Dec one repeated it. While the PR is open, look every
+-- 5 min until --batch-wait-until (default 03:06 local since the 02:06 start,
+-- Mark 2026-12-11; was 01:05, before that 18:00); merged moves the cut
+-- to just after its merge. No PR, closed or timed out: the midnight cut, and
+-- a timed-out open batch is saved for catchup_batch.mix.
+-- 18:00 since 2026-12-07 (Mark: "make the nightly wait for a late batch"):
+-- the 6 Dec batch needed three gate rounds and merged at 09:09, an hour after
+-- the old 08:00 cutoff, so that night had no video until a manual rerun.
+-- 18:00 + gold (~80 min) + episode (~2 h) still ends before the next 00:05.
+-- 01:05 since 2026-12-10 (Mark: "if a batch goes red after 00:00 then delay the
+-- changelog for an hour and try again, getting the videos up onto Youtube is the
+-- highest priority"): wait one hour for a late batch, then cut at midnight and
+-- publish any other merges; a batch merging later starts catch-up.
+-- Still open at 08:00: one notice, so a late video is never a surprise.
+$midnight = $cut
+$wait_until = date_parse(date_format($midnight, "%Y-%m-%d") .. "T" .. ($o.opts["batch-wait-until"] ?? "03:06") .. ":00+10:00")
+$late_at = date_parse(date_format($midnight, "%Y-%m-%d") .. "T08:00:00+10:00")
+$late_told = false
+$t0 = time()
+$bpr = nil
+$bc = {cut: $midnight, wait: false, why: "not looked up"}
+while true
+  try
+    $bpr = $B.batch_pr($hub, $date)
+    $bc = $L.batch_cut($bpr, $midnight)
+  catch $e
+    $bc = {cut: $midnight, wait: true, why: "gh: " .. substr(to_string($e), 0, 200)}
+  end
+  if not $bc.wait or $dry or $o.opts["no-wait"] or time() >= $wait_until then break end
+  if not $late_told and time() >= $late_at and $wait_until > $late_at then
+    $late_told = true
+    $pn = if $bpr != nil then "#" .. to_string($bpr.number) else "the batch PR" end
+    run_argv([$mix, path_join($hub, "_bin/notify.mix"), "Changelog " .. $date .. " waiting", $pn .. " is still open (" .. $bc.why .. "); the episode waits for its merge until " .. date_format($wait_until, "%H:%M") .. "."], {timeout: 60})
+  end
+  sleep(300)
+end
+$pending = $B.pending_at_timeout($date, $bpr, $bc.wait, time(), $wait_until, nil)
+$pending_rows = []
+$pending_ok = true
+try
+  if not $dry and $pending != nil then $B.set_batch($hub, $pending) end
+  $pending_rows = $B.pending($hub)
+catch $err
+  $pending_ok = false
+  $detail = "Check " .. $B.pending_path($hub) .. ". Gold and the episode continue. " .. to_string($err)
+  eprint($detail)
+  if not $dry then
+    $n = run_argv([$mix, path_join($hub, "_bin/notify.mix"), "--urgent", "Nightly batch state unreadable", $detail], {timeout: 60})
+    if not $n.ok then eprint("nightly: batch state notification failed: " .. trim($n.stderr ?? "")) end
+  end
+end
+$cut = $bc.cut
+$prior_merges = []
+-- If a prior batch missed the catch-up window and merged after midnight,
+-- include it too. An older last-cut keeps all intervening merges eligible.
+for $older in filter($pending_rows, fn($p) = $p.date < $date)
+  try
+    $pr = $B.pr_view($hub, $older.pr)
+    if $pr.state == "MERGED" then
+      $cut = max($cut, date_parse($pr.mergedAt) + 1)
+      push($prior_merges, $pr)
+    end
+  catch $e
+    eprint("nightly: prior batch lookup: " .. to_string($e))
+  end
+end
+$cut_iso = date_format($cut, "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+$g.cut = $cut_iso
+$g.batch = {pr: if $bpr != nil then $bpr.number else nil end, state: if $bpr != nil then $bpr.state else nil end, why: $bc.why, timed_out: $bc.wait, waited_s: time() - $t0}
+
+$f = run_argv(["git", "-C", $repo, "fetch", "-q", "origin", "main"], {timeout: 300})
+$win = date_format($cut - 14 * 86400, "%Y-%m-%dT%H:%M:%SZ", {utc: true}) .. ".." .. date_format($cut - 1, "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+$prs = []
+try
+  $prs = gh_json(["pr", "list", "-R", "mixviu/mixviu", "--base", "main", "--state", "merged", "--limit", "200", "--search", "merged:" .. $win, "--json", "number,title,mergeCommit,mergedAt"])
+catch $e
+  $g.reason = "gh: " .. to_string($e)
+end
+$last = nil
+for $p in $prs
+  if $last == nil or date_parse($p.mergedAt) > date_parse($last.mergedAt) then $last = $p end
+end
+$sha = if $last != nil then $last.mergeCommit.oid ?? "" else "" end
+$known = len($sha) == 40 and run_argv(["git", "-C", $repo, "merge-base", "--is-ancestor", $sha, "origin/main"], {timeout: 60}).exit_code == 0
+if $f.exit_code != 0 or not $known then
+  $g.result = "no-cut"
+  $g.reason = ($g.reason ?? "") .. " fetch rc " .. to_string($f.exit_code) .. ", newest merge before the cut: " .. (if $last != nil then "#" .. to_string($last.number) .. " " .. $sha else "none" end)
+else
+  -- Gold ships green only (Mark, 2026-12-11: _decisions/2026-12-11-fast-gate-green-gold.md):
+  -- the newest commit green_run.mix certified that is at or before the cut.
+  -- If tonight's main is red or not yet certified, this is the previous
+  -- green; the episode runs either way.
+  $g.cut_sha = $sha
+  $gsha = newest_green($hub, $repo, $sha)
+  -- The cut not green yet (2026-12-11): certify it now rather than gold an
+  -- older tree. green_run reuses the batch gate's full run when the tree is
+  -- identical (seconds); otherwise it runs one (bounded here), and if the
+  -- green timer's run holds the lock it exits at once and we fall back.
+  if $gsha != $sha and not $dry then
+    $gr = run_argv([$mix, path_join($hub, "_bin/green_run.mix"), "--sha", $sha], {timeout: 2 * 3600, max_output: 400000})
+    $g.green_run = {rc: $gr.exit_code ?? 124, tail: substr(trim($gr.stdout ?? ""), max(0, len(trim($gr.stdout ?? "")) - 300), 300)}
+    $gsha = newest_green($hub, $repo, $sha)
+  end
+  if $gsha == nil then
+    $g.result = "no-green"
+    $g.reason = "no green commit at or before the cut " .. $sha .. " (green_run.mix history empty or all later)"
+  else
+    $g.sha = $gsha
+    $g.subject = (if $gsha == $sha then "" else "green " .. substr($gsha, 0, 12) .. " (cut " .. substr($sha, 0, 12) .. " not yet green); " end) .. "#" .. to_string($last.number) .. " " .. $last.title .. " (merged " .. $last.mergedAt .. ")"
+  end
+end
+
+-- 2. gold
+$h0 = $G.viud_hash()
+$g.media_desk_viud_before = $h0
+if $g.sha != nil and $o.opts["no-gold"] then
+  $g.result = "skipped"
+  $g.reason = "--no-gold"
+elif $g.sha != nil then
+  $state = path_join($hub, "_var/gold/" .. $g.sha .. ".json")
+  $flag7 = $hub .. "/_var/dev/" .. $private.media_host .. ".flag"
+  $dev7 = $D7.dev_ship($flag7)
+  -- A dev ship's base is more specific than a checksum shared by golds.
+  $d7gold = if $dev7 == nil then $L.media_desk_gold($hub, $h0) else $dev7.base_gold end
+  $g.media_desk_gold_before = $d7gold
+  $ahead = $d7gold != nil and $d7gold != $g.sha and run_argv(["git", "-C", $repo, "merge-base", "--is-ancestor", $g.sha, $d7gold], {timeout: 60}).exit_code == 0
+  $h7 = $D7.hold($hub .. "/_var/dev/" .. $private.media_host .. ".hold", time(), $private.media_host)
+  if $h7.warning != nil then eprint("nightly: WARN " .. $h7.warning) end
+  $g.media_desk_hold = $h7.block
+  -- staging desk (Fable 2026-12-18, _decisions/2026-12-18-staging desk-gold-over-dev.md):
+  -- only a valid hold (owner, reason, expiry <= 24 h) blocks; an invalid or
+  -- expired one is ignored and logged. A leftover dev ship does not block:
+  -- gold_ship replaces it, records it and wakes its owner. A live ship lock
+  -- (a ship installing right now) gets up to 20 minutes, then staging desk-locked.
+  $h12 = $D7.hold($hub .. "/_var/dev/" .. $private.staging_host .. ".hold", time(), $private.staging_host, 86400, false)
+  if $h12.warning != nil then
+    eprint("nightly: WARN " .. $h12.warning)
+    $g.staging_desk_hold_ignored = $h12.warning
+  end
+  $flag12 = flag_summary($hub .. "/_var/dev/" .. $private.staging_host .. ".flag")
+  $lock12 = nil
+  if $h12.block == nil and not ((load($state)[$private.staging_host] ?? {}).check_ok ?? false) then
+    $lh = if $dry then $SL.holder($hub, $private.staging_host) else $SL.wait_free($hub, $private.staging_host, 1200) end
+    if $lh != nil then $lock12 = ($lh.by ?? "unnamed holder") .. ", pid " .. to_string($lh.pid ?? "?") .. ", since " .. ($lh.since ?? "?") end
+  end
+  $p = $L.plan({sha: $g.sha, receipt: load($state), prior: $prior, media_desk_gold: $d7gold, media_desk_ahead: $ahead, media_desk_dev: $dev7 != nil, holds: {staging_desk: $h12.block, media_desk: $h7.block}, staging_desk_flag: $flag12, staging_desk_lock: $lock12})
+  $g.plan = $p
+  -- Courtesy notice at the cut (ruling 7): nothing waits on it.
+  if $p.displaced != nil and not $dry then
+    $dev12 = $D7.dev_ship($hub .. "/_var/dev/" .. $private.staging_host .. ".flag")
+    if $dev12 != nil then
+      try
+        $D7.wake_owner($hub, $dev12, $g.sha, $private.staging_host, "Tonight's nightly gold " .. substr($g.sha, 0, 8) .. " is replacing your dev ship on staging_desk (" .. $flag12 .. "). gold_ship will send the re-ship command when it is done.")
+      catch $e
+        eprint("nightly: staging_desk courtesy notice failed: " .. to_string($e))
+      end
+    end
+  end
+  $log = path_join($hub, "_var/gold/" .. substr($g.sha, 0, 8) .. "-nightly-" .. $date .. ".log")
+  $g.log = $log
+  $ship = [$mix, path_join($hub, "_bin/gold_ship.mix"), $g.sha]
+  if $p.action != "ship" then
+    $g.result = $p.action
+    $g.reason = $p.reason
+  elif $dry then
+    $g.result = "dry-run"
+    $g.would = {first: $p.stages, then: "media_desk if " .. ($L.media_desk_gate(hm_now(), 0, "tty5") ?? "the VT and deadline allow")}
+  else
+    note($run, $g, $dry)
+    $ok12 = len($p.stages) == 0
+    if not $ok12 then
+      -- A hang guard only: gold_ship takes about an hour to here.
+      -- No --log: gold_ship reads that as an existing gate log for verdict
+      -- (Astra, 2026-11-30). Its output is saved here instead.
+      -- Golds build on GitHub first (Mark, 2026-12-20,
+      -- _decisions/2026-12-20-golds-and-releases-on-github.md): mixit gold.yml,
+      -- release-fast, attested and verified at fetch. If the GitHub part
+      -- fails (run, download, attestation, build commit), the same stages
+      -- run again on CBC, the fallback, before anything else is judged.
+      $r1 = run_argv(concat($ship, $p.stages, ["--worker", "any", "--github"]), {timeout: 3 * 3600, max_output: 4000000, env: {MIXVIU_CBC_ANY_SKIP: $private.skip_worker}})
+      write_file($log, ($r1.stdout ?? "") .. "\n" .. ($r1.stderr ?? ""))
+      $g.first_rc = $r1.exit_code ?? 124
+      $g.built_on = "github"
+      $ok12 = (load($state)[$private.staging_host] ?? {}).check_ok ?? false
+      if not $ok12 and re_match(($r1.stdout ?? "") .. ($r1.stderr ?? ""), "GOLD_STOP (GitHub|gh )") then
+        $g.built_on = "cbc (GitHub failed)"
+        $r1 = run_argv(concat($ship, $p.stages, ["--worker", "any"]), {timeout: 3 * 3600, max_output: 4000000, env: {MIXVIU_CBC_ANY_SKIP: $private.skip_worker}})
+        append_file($log, "\n==== CBC fallback after the GitHub build failed ====\n" .. ($r1.stdout ?? "") .. "\n" .. ($r1.stderr ?? ""))
+        $g.cbc_fallback_rc = $r1.exit_code ?? 124
+        $ok12 = (load($state)[$private.staging_host] ?? {}).check_ok ?? false
+      end
+      -- rc 75 means a CBC stage did not run (no worker lock, ssh or checkout):
+      -- requeue, never red. Retry the same stages once on any worker; the
+      -- media desk deadline gate below still decides whether media desk has time.
+      -- 2026-12-01: a build worker's ssh transport dropped at 00:37, the gate never ran,
+      -- and the episode went out on the old gold (TODO-nightly).
+      -- 2026-12-06: relmix says it differently ("GOLD release-mix rc=75",
+      -- a build worker held by the batch gate) and went unretried; match any stage.
+      -- 2026-12-11: up to three requeues, five minutes apart (a busy farm
+      -- frees in minutes; one immediate retry met the same lock holder).
+      $g.retried_rc75 = 0
+      while not $ok12 and $g.retried_rc75 < 3 and re_match(($r1.stdout ?? "") .. ($r1.stderr ?? ""), "did not run \\(rc 75\\)|GOLD [a-z-]+ rc=75 ")
+        $g.retried_rc75 = $g.retried_rc75 + 1
+        sleep(300)
+        $r1 = run_argv(concat($ship, $p.stages, ["--worker", "any"]), {timeout: 3 * 3600, max_output: 4000000, env: {MIXVIU_CBC_ANY_SKIP: $private.skip_worker}})
+        append_file($log, "\n==== retry " .. to_string($g.retried_rc75) .. " after rc 75 ====\n" .. ($r1.stdout ?? "") .. "\n" .. ($r1.stderr ?? ""))
+        $g.retry_rc = $r1.exit_code ?? 124
+        $ok12 = (load($state)[$private.staging_host] ?? {}).check_ok ?? false
+      end
+      if not $ok12 then
+        $tail = split(trim(($r1.stdout ?? "") .. "\n" .. ($r1.stderr ?? "")), "\n")
+        $g.result = "failed"
+        $g.reason = "staging_desk stage did not pass: " .. join(slice($tail, max(0, len($tail) - 4), len($tail)), " | ")
+      end
+    end
+    if $ok12 then
+      $vt = ssh_exec($private.hypervisor_host, ["cat", "/sys/class/tty/tty0/active"], {timeout: 30})
+      $g.hypervisor_vt = trim($vt.stdout ?? "")
+      $stop7 = $L.media_desk_gate(hm_now(), $vt.exit_code ?? 124, $g.hypervisor_vt)
+      if $stop7 != nil then
+        $g.result = "staging_desk-only"
+        $g.media_desk_skipped = $stop7
+      else
+        $d7 = $G.ship_media_desk({mix: $mix, hub: $hub, run: $run, ship: $ship, state: $state, log: $log, g: $g, h0: $h0, flag7: $flag7, ycfg: $ycfg, ept: $ept, sht: $sht, nightly: true})
+        $g = $d7.gold
+        $holds_ep = $d7.holds_episode
+      end
+    end
+  end
+end
+
+-- What media desk actually runs now, whatever happened above.
+$g.media_desk_viud = $G.viud_hash()
+-- The gold media desk runs now, by viud hash (nil: unknown or a dev build);
+-- gather.mix marks in_gold against this whatever the result (Astra).
+$g.media_desk_gold = $L.media_desk_gold($hub, $g.media_desk_viud)
+if not $dry and $pending != nil and $pending_ok then
+  $pending.gold = $g.media_desk_gold
+  $B.set_batch($hub, $pending)
+end
+$g.finished_gold = date_format(time(), "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+note($run, $g, $dry)
+$short = if $g.sha != nil then substr($g.sha, 0, 8) else "none" end
+$why = if $g.reason != nil then " (" .. $g.reason .. ")" elif $g.media_desk_skipped != nil then " (" .. $g.media_desk_skipped .. ")" else "" end
+if not $dry then
+  journal($hub, "- nightly " .. $date .. ": cut " .. $short .. ", gold " .. ($g.result ?? "?") .. $why .. "; media_desk viud " .. substr($g.media_desk_viud, 0, 12))
+  $n = $L.notice($g)
+  if $n != nil then
+    $na = if $n.urgent then [$mix, path_join($hub, "_bin/notify.mix"), "--urgent", $n.title, $n.body] else [$mix, path_join($hub, "_bin/notify.mix"), $n.title, $n.body] end
+    $nr = run_argv($na, {timeout: 60})
+    if ($nr.exit_code ?? 124) != 0 then eprint("nightly: notify failed rc " .. to_string($nr.exit_code ?? 124) .. ": " .. trim($nr.stderr ?? "")) end
+  end
+  -- Public nightly pre-release and its signed clean-room install check
+  -- (_bin/release_nightly.mix, 2026-12-07). Its own transient unit, so it
+  -- runs beside the episode, outside this unit's memory cap and timeout,
+  -- and reports through its own receipt, journal line and notification.
+  $rn = run_argv(["systemd-run", "--user", "--collect", "--unit", "mixviu-release-nightly-" .. $date,
+    "--setenv=PATH=/opt/mix/bin:" ..  $private.operator_home .. "/.local/bin:/usr/local/bin:/usr/bin:/bin",
+    $mix, path_join($hub, "_bin/release_nightly.mix"), "--date", $date], {timeout: 60})
+  if ($rn.exit_code ?? 124) != 0 then eprint("nightly: release_nightly not started rc " .. to_string($rn.exit_code ?? 124) .. ": " .. trim($rn.stderr ?? "")) end
+end
+print("nightly gold: " .. json_encode($g, false))
+
+if $dry then exit(0) end
+
+-- 3. episode
+-- Window: the previous episode's cut to this one, so every merge is in
+-- exactly one episode (_var/episode/last-cut advances only on success).
+$since = $L.episode_since($B.last_cut($hub), $cut, $midnight)
+$since_iso = date_format($since, "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+$ep = concat([$mix, path_join(dirname(script_path()), "episode.mix"), "--date", $date, "--since", $since_iso, "--until", $cut_iso], $o.rest)
+$required = map(filter($prior_merges, fn($p) = date_parse($p.mergedAt) >= $since), fn($p) = to_string($p.number))
+if len($required) > 0 then $ep = concat($ep, ["--require-batches", join($required, ",")]) end
+$defer = $pending ?? $pending_rows[0]
+if $defer != nil then $ep = concat($ep, ["--defer-empty-batch", to_string($defer.pr)]) end
+-- episode.mix owns the lock from its start when this run holds it, so its
+-- every finish() releases it; release again afterwards in case it died.
+$e = run_argv($ep, {timeout: 5 * 3600, max_output: 8000000, env: if $holds_ep then $config.lock_env($private, $ept) else {} end})
+if $holds_ep then $G.release_episode($mix, $hub, $ept) end
+if $e.ok then
+  $ep_result = $B.load(path_join($run, "receipt.json"))
+  $url = $B.upload_url($run)
+  $action = $B.cut_action($ep_result, $url, $pending_ok)
+  if $action == "uploaded" then
+    $facts = $B.load(path_join($run, "facts.json")).merges ?? []
+    $B.record_nightly_upload($hub, $repo, $facts, $cut_iso, $url, $g.media_desk_gold)
+  elif $action == "disabled" and $pending_ok and $pending == nil and len($pending_rows) == 0 then
+    $B.advance_cut($hub, $cut_iso)
+  elif $action == "coverage-unrecorded" then
+    eprint("nightly: upload receipt saved; last-cut retained until pending batch state is readable")
+  elif $action == "missing-upload" then
+    print($e.stdout ?? "")
+    eprint($e.stderr ?? "")
+    raise("EPISODE", "episode returned success without a YouTube URL or explicit upload disable; last-cut retained")
+  end
+end
+print($e.stdout ?? "")
+eprint($e.stderr ?? "")
+exit($e.exit_code ?? 124)

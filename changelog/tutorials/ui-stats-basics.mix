@@ -1,0 +1,32 @@
+-- Demo: ui.stats (PRs #150, #155) from the terminal. The shell host answers
+-- shell.ui.stats per layer surface; any Viu app answers ui.stats. Reading it
+-- never wakes or repaints the surface. Read-only Bus queries; the screen is
+-- cleared first, nothing private on screen.
+{
+  id: "ui-stats-basics",
+  title: "ui.stats: how a Viu window draws",
+  covers: ["libraries/toolkit/src/drive_stats.rs", "engines/viu", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "!term.window", {action: "maximize"}], ["term", "!term.dialog", {answer: "done"}], ["term", "term.type", {tab: 1, text: "clear\n"}]],
+  steps: [
+    {id: "intro", say: "Every Viu window can now say how it draws. One Bus call, ui dot stats, returns its recent frames: how many, how long each took, and which graphics backend drew them.",
+      do: [], hold: 0.6},
+    {id: "panel", say: "The shell host answers for each of its surfaces. Here is the panel along the bottom of the screen: the frames it has drawn since it started, and the median time per frame.",
+      do: [["term", "term.type", {tab: 1, text: "send \"shell\" \"shell.ui.stats\" body={}\n"}],
+           ["term", "term.type", {tab: 1, text: "clear\n"}],
+           ["term", "term.type", {tab: 1, text: "$p = filter($reply.surfaces, fn($s) = $s.stats.available)[0]; print($p.surface .. \" panel: \" .. to_string($p.stats.frames_drawn) .. \" frames, median \" .. to_string(round($p.stats.cpu_frame_ms.median, 2)) .. \" ms, \" .. $p.stats.backend)\n"}]], hold: 6.0},
+    {id: "again", say: "Ask again a few seconds later. The panel has drawn a handful of frames at most: it only draws when something on it changes, such as the clock or the task list.",
+      do: [["term", "term.type", {tab: 1, text: "send \"shell\" \"shell.ui.stats\" body={}\n"}],
+           ["term", "term.type", {tab: 1, text: "clear\n"}],
+           ["term", "term.type", {tab: 1, text: "$q = filter($reply.surfaces, fn($s) = $s.stats.available)[0]; print(\"before \" .. to_string($p.stats.frames_drawn) .. \", now \" .. to_string($q.stats.frames_drawn) .. \" frames\")\n"}]], hold: 1.5},
+    {id: "term", say: "The terminal answers the same call, as its own service. It has been drawing while this script typed into it, and it draws with Vulkan where the panel uses GL.",
+      do: [["term", "term.type", {tab: 1, text: "send \"term\" \"term.ui.stats\" body={}\n"}],
+           ["term", "term.type", {tab: 1, text: "clear\n"}],
+           ["term", "term.type", {tab: 1, text: "$t = $reply.stats ?? $reply; print(\"terminal: \" .. to_string($t.frames_drawn) .. \" frames, median \" .. to_string(round($t.cpu_frame_ms.median, 2)) .. \" ms, \" .. $t.backend)\n"}]], hold: 1.5},
+    {id: "outro", say: "These are the numbers the new baseline tool collects, so a change that makes the desktop draw more than it should shows up as a number, not a hunch.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: 1, text: "clear\n"}]]
+}

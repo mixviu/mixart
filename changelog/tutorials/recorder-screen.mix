@@ -1,0 +1,46 @@
+-- Demo: whole-screen 4K recording by the compositor (mixviu #162, gold
+-- 944818df), with a marker, driven from the terminal over the Bus. One scratch
+-- .vfl directory under /var/tmp inside the desk, removed in cleanup.
+{
+  id: "recorder-screen",
+  title: "Recording the whole 4K screen, with markers",
+  covers: ["engines/viud/crates/recorder", "engines/viud/crates/screencopy", "libraries/media/vfl", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "screen"}]],
+  steps: [
+    {id: "intro", say: "This time, record the whole screen, every window and the pointer, at full four K.",
+      do: [], hold: 0.6},
+    {id: "output", say: "A screen recording targets an output instead of a window. The window list tells us which output this terminal is on.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.windows.list\" body={}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$w = filter($reply.windows, fn($x) = $x.app_id == \"mixviu.term\")[0]\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({output: $w.output}))\n"}]], hold: 1.2},
+    {id: "start", say: "Start it, thirty frames a second, pointer included. The reply gives the size of the canvas: thirty-eight forty by twenty-one sixty.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$p = \"/var/tmp/screen-\" .. to_string(round(time())) .. \".vfl\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$b = json_encode({request_id: basename($p), target: {output: $w.output}, path: $p, fps: 30, cursor: true, max_seconds: 60})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.start\" body=$b\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$s = $reply.session\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({width: $reply.width, height: $reply.height, fps: $reply.fps}))\n"}]], hold: 1.5},
+    {id: "marker", say: "A marker pins a label to the exact frame where something happens. Here, just before the window fills up.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$mb = json_encode({session: $s, label: \"fill\"})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.marker\" body=$mb\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({label: \"fill\", frame: $reply.frame}))\n"}]], hold: 1.2},
+    {id: "work", say: "Now a bigger change: fill the window with numbers, so much of it redraws at once.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(map(range(1, 400), fn($n) = $n * $n)))\n"}]], hold: 2.0},
+    {id: "stop", say: "Stop, and read the counters. Every frame is accounted for, the drop counters say zero, and each screen read is timed in microseconds.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$sb = json_encode({session: $s})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.stop\" body=$sb\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({frames: $reply.frames, repeated: $reply.repeated, readbacks: $reply.readbacks, dropped_capture: $reply.dropped_capture, dropped_queue: $reply.dropped_queue}))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({readback_mean_us: $reply.readback_mean_us, readback_max_us: $reply.readback_max_us, bytes: $reply.bytes}))\n"}]], hold: 2.0},
+    {id: "markers", say: "The marker is saved beside the frames, with its frame number and time, so a script can cut straight to it later.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(read_file($p .. \"/markers.jsonl\"))\n"}]], hold: 1.5},
+    {id: "outro", say: "That is the recorder that will make these episodes from video instead of stills, once the reader lands.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-r\", \"--\", $p])\n"}],
+            ["term", "term.execute", {id: "tab.close"}]]
+}

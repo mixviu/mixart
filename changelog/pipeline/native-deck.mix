@@ -1,0 +1,126 @@
+-- prepare: synthesise timing and record on media desk, before any rendering.
+-- encode: export one recorded scene with narration; build.mix joins as usual.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$a = $cli.args
+$mode = $a[0]
+$run = $a[1]
+$k = $a[2]
+$here = dirname(script_path())
+$dir = path_join($run, "native-" .. $k)
+$mix = "/opt/mix/bin/mix"
+$mixd = "/opt/mix/bin/mixd"
+fn desk($argv, $timeout)
+  return run_argv_must(concat([$mix, path_join($here, "media-desk.mix")], $argv), {timeout: $timeout})
+end
+if $mode == "prepare" then
+  -- media desk is the anon demo desk: no recording while its session home is not clean.
+  $hc = run_argv([$mix, path_join($here, "media-service.mix"), "homecheck"], {timeout: 180})
+  if $hc.exit_code != 0 then raise("MEDIA_DESK_HOME", "media_desk session home is not clean, no deck recorded: " .. trim($hc.stdout) .. trim($hc.stderr)) end
+  print(run_argv_must([$mix, path_join($here, "deck-structure.mix"), $run], {timeout: 120}))
+  print(run_argv_must([$mix, path_join($here, "deck-structure.mix"), $run, env("MIXVIU_SOURCE", $private.source_root), "audit"], {timeout: 120}))
+  print(run_argv_must([$mix, path_join($here, "deck-content.mix"), $run, env("MIXVIU_SOURCE", $private.source_root), "audit"], {timeout: 120}))
+  $inputs = [path_join($run, "episode.mix"), path_join($run, "deck.html"), path_join($run, "deck.json"), path_join($here, "deck-structure.mix"), path_join($here, "deck-html.mix"), path_join($here, "deck-content.mix"), path_join($here, "record-deck.mix"), script_path()]
+  if is_dir(path_join($run, "assets")) then
+    $inputs = concat($inputs, filter(split(trim(run_argv_must(["find", path_join($run, "assets"), "-type", "f"])), "\n"), fn($f) = $f != ""))
+  end
+  $signature = run_argv_must(concat(["sha256sum"], sort($inputs)))
+  if is_file(path_join($dir, "record.json")) then
+    if not is_file(path_join($dir, "inputs.sha256")) or read_file(path_join($dir, "inputs.sha256")) != $signature then
+      raise("STALE_TAKE", "move " .. $dir .. " aside before recording changed inputs")
+    end
+    $r = read_json(path_join($dir, "record.json"))
+    if $r.error != nil then raise("TAKE", $r.error) end
+    print("reuse native take " .. $dir)
+    exit(0)
+  end
+  run_argv_must(["mkdir", "-p", $dir, path_join($run, "tts")])
+  $part = load_data(path_join($run, "episode.mix"))[to_number($k)]
+  $scenes = if $part.kind == "sting" then [{s: "sting", beats: [$part.say ?? $part.title]}] else $part.scenes end
+  $deck = read_json(path_join($run, "deck.json"))
+  $lex = load_data(path_join(dirname($here), "lexicon.conf.mix"))
+  -- tts_host: see narrate.mix (media desk synthesises with its own key).
+  $tts_host = env("MIXVIU_TTS_HOST")
+  if $tts_host == "" then $tts_host = $private.tts_host ?? "local" end
+  $tts = if $tts_host == $private.media_host then [path_join($here, "media-service.mix"), "tts"] else [path_join($here, "tts.mix")] end
+  $jobs = []
+  for $sc in $scenes
+    $slide = filter($deck.slides, fn($s) = $s.id == $sc.s)
+    if len($slide) != 1 or $slide[0].steps != len($sc.beats) then raise("STEPS", $sc.s .. ": narration count must equal steps") end
+    $wavs = []
+    $starts = []
+    $t = 0.9
+    $i = 0
+    for $say in $sc.beats
+      for $word in keys($lex.say ?? {})
+        $say = re_replace($say, "\\b" .. $word .. "\\b", $lex.say[$word])
+      end
+      $w = json_parse(run_argv_must(concat(concat([$mix], $tts), ["--text", $say, "--out", path_join(path_join($run, "tts"), $sc.s .. "-" .. to_string($i) .. ".wav"), "--cache", path_join($config.runs($private), "tts-cache")]), {timeout: 150}))
+      push($wavs, $w)
+      push($starts, $t)
+      $t = $t + $w.seconds + 0.55
+      $i = $i + 1
+    end
+    $seconds = ceil(($t + 0.6) * 30) / 30
+    -- The Chrome lead (0.9 s) is the positive first beat: since #215 the deck
+    -- hides every build until beats[0], so no empty build zero is needed.
+    push($jobs, {s: $sc.s, wavs: $wavs, starts: $starts, beats: concat($starts, [$seconds]), seconds: $seconds})
+  end
+  $remote = "/var/tmp/adv-deck-" .. to_string(round(time() * 1000)) .. "-" .. $k
+  write_file(path_join($dir, "deck.json"), json_encode($deck))
+  $job = {deck: path_join($remote, "deck.json"), scenes: $jobs, max_seconds: ceil(sum(map($jobs, fn($s) = $s.seconds)) + 120)}
+  write_file(path_join($dir, "job.json"), json_encode($job, true))
+  desk(["mkdir", $remote], 60)
+  for $name in ["deck.json", "job.json"]
+    desk(["push", path_join($dir, $name), path_join($remote, $name)], 300)
+  end
+  if is_dir(path_join($run, "assets")) then
+    $files = split(trim(run_argv_must(["find", path_join($run, "assets"), "-type", "f"])), "\n")
+    for $file in filter($files, fn($f) = $f != "")
+      desk(["push", $file, path_join($remote, substr($file, len($run) + 1))], 300)
+    end
+  end
+  desk(["push", path_join($here, "record-deck.mix"), path_join($remote, "record-deck.mix")], 300)
+  -- record alone: wait for a quiet the hypervisor (quiet.mix); busy is kept as evidence
+  $q = run_argv([$mix, path_join($here, "quiet.mix"), "--out", path_join($dir, "quiet.json")], {timeout: 1200})
+  if $q.exit_code != 0 then eprint("native deck: host still busy, recording anyway: " .. trim($q.stdout)) end
+  $take = run_argv([$mix,path_join($here,"media-desk.mix"),"run",path_join($remote,"record-deck.mix"),path_join($remote,"job.json"),$remote],{timeout:$job.max_seconds+120})
+  print($take.stdout)
+  print(desk(["pull", $remote, $dir], 1800))
+  if not $take.ok then raise("TAKE", $take.stderr .. "; inspect " .. path_join($dir,"record.json")) end
+  write_file(path_join($dir, "inputs.sha256"), $signature)
+  exit(0)
+end
+if $mode != "encode" then raise("USAGE", "native-deck.mix prepare|encode RUN PART [SCENE]") end
+$sc = filter(read_json(path_join($dir, "job.json")).scenes, fn($s) = $s.s == $a[3])[0]
+$vfl = path_join($dir, "video.vfl")
+$man = read_json(path_join($vfl, "manifest.json"))
+if $man.width != 3840 or $man.height != 2160 then
+  raise("TAKE_SIZE", $vfl .. ": expected 3840x2160, got " .. to_string($man.width) .. "x" .. to_string($man.height) .. "; re-record this take with the headless recorder")
+end
+run_argv_must([$mixd, "vfl", "verify", $vfl], {timeout: 300})
+$rec = read_json(path_join($dir, "record.json"))
+if $rec.error != nil then raise("TAKE", $rec.error) end
+if $rec.record_final.dropped != 0 then eprint("NATIVE DROPS part " .. $k .. ": " .. json_encode($rec.record_final)) end
+$marker = filter($rec.scenes, fn($s) = $s.s == $sc.s)[0].marker
+$start = $marker.t_us / 1000000
+$argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "yuv4mpegpipe", "-i", "pipe:0"]
+-- Native VFL export converts BGRA to centred BT.709 limited-range 420.
+-- Y4M carries the original dimensions/rate; ffmpeg performs no resize or pad.
+$filters = ["[0:v]trim=start=" .. to_string($start) .. ":duration=" .. to_string($sc.seconds) .. ",setpts=PTS-STARTPTS,setsar=1,fps=30,format=yuv420p[vout]"]
+$labels = ""
+for $i in range(0, len($sc.wavs) - 1)
+  $argv = concat($argv, ["-i", $sc.wavs[$i].path])
+  push($filters, "[" .. to_string($i + 1) .. ":a]aresample=48000,aformat=channel_layouts=stereo,adelay=" .. to_string(round($sc.starts[$i] * 1000)) .. ":all=1[a" .. to_string($i) .. "]")
+  $labels = $labels .. "[a" .. to_string($i) .. "]"
+end
+push($filters, $labels .. "amix=inputs=" .. to_string(len($sc.wavs)) .. ":normalize=0,apad,atrim=0:" .. to_string($sc.seconds) .. "[aout]")
+$out = path_join(path_join($run, "parts"), "scene-" .. $sc.s .. ".mkv")
+$argv = concat($argv, ["-filter_complex", join($filters, ";"), "-map", "[vout]", "-map", "[aout]", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-threads", "8", "-x264-params", "rc-lookahead=20:colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv", "-t", to_string($sc.seconds), "-c:a", "pcm_s16le", "-f", "matroska", $out])
+write_file(path_join($dir,"encode-"..$sc.s..".json"),json_encode({width:$man.width,height:$man.height,fps:$man.fps,input_format:"y4m",colour:"BT.709 limited-range 420 from native VFL export",filters:$filters,argv:$argv},true))
+$r = run_pipeline([{argv: [$mixd, "vfl", "export", $vfl, "--format", "y4m"]}, {argv: $argv}], {timeout: 3600})
+$st = $r.stages ?? []
+$epipe = len($st) == 2 and $st[1].exit_code == 0 and $st[0].exit_code == 1 and contains(to_string($st[0].stderr ?? ""), "Broken pipe")
+if not $r.ok and not $epipe then raise("EXPORT", json_encode($r)) end
+print(json_encode({path: $out, seconds: $sc.seconds, s: $sc.s}))

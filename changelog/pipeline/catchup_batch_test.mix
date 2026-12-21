@@ -1,0 +1,463 @@
+-- version: 0.1.0
+-- Offline fixtures. No gold, GitHub, desk, media or unit invocations.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$B = require("batch_episode.mix")
+$D4 = require("batch-primary-desk.mix")
+$G = require("nightly_gold.mix")
+$L = require("nightly_lib.mix")
+$date = "2026-12-15"
+$last = "2026-12-14T16:48:23Z"
+$cut = "2026-12-15T21:24:18Z"
+$sha = "7449ba41015fa327b07f08812d537602e5ca1e6e"
+$old = "01d4d6cb749bdcb7f69d17476198b619d3ac13a4"
+$deadline = date_parse("2026-12-16T03:06:00+10:00")
+$day = date_parse("2026-12-16T07:30:00+10:00")
+$evening = date_parse("2026-12-16T21:00:00+10:00")
+$pr_open = {number: 749, state: "OPEN"}
+$pr_merged = {number: 749, state: "MERGED", mergeCommit: {oid: $sha}, mergedAt: "2026-12-15T21:24:17Z"}
+$url = "https://example.test/watch?v=batch"
+$before = {sha: substr($old, 0, 9), contains_batch: false}
+$after = {sha: substr($sha, 0, 9), contains_batch: true}
+
+fn check($pass, $label)
+  if not $pass then raise("TEST", $label) end
+  return $pass
+end
+
+fn fixture($fn, $name)
+  $dir = trim(run_argv_must(["mktemp", "-d"]))
+  $t = monotonic()
+  try
+    $fn($dir)
+    check(not exists(path_join($dir, "blocked")), "unexpected external command; fixture PATH must never fall back to real gh, git or desk tools")
+    check(monotonic() - $t < 5, $name .. " exceeded 5s")
+  catch $err
+    remove_dir($dir)
+    raise("TEST", $name .. ": " .. to_string($err))
+  end
+  remove_dir($dir)
+  print("PASS " .. $name .. " (" .. to_string(round((monotonic() - $t) * 1000)) .. " ms)")
+end
+
+fn fake_gold($ctx)
+  global $calls
+  $argv = $ctx.commands.gold
+  check(deep_eq(slice($argv, 3, 10), ["gate", "relmix", "verdict", "fetch", "staging_desk", "secondary_desk", "media_desk"]), "gold stages and staging order")
+  push($calls, basename($argv[1]) .. " " .. $argv[9])
+  return true
+end
+
+fn fake_upload($ctx)
+  global $calls
+  $argv = $ctx.commands.episode
+  check($argv[5] == $last and $argv[7] == $cut, "episode command bounds")
+  check($ctx.commands.run != $ctx.dir .. "/media/runs/" .. $date, "earlier upload cannot satisfy catch-up")
+  push($calls, basename($argv[1]))
+  return $url
+end
+
+fn fake_restart($ctx, $uploaded)
+  global $calls
+  $B.finish_batch($ctx.dir, $ctx.batch, {episode_url: $uploaded, until: $cut})
+  check(not exists($B.pending_path($ctx.dir)) and $B.last_cut($ctx.dir) == $cut, "upload completion clears pending and advances cut")
+  $argv = $ctx.commands.primary_desk
+  push($calls, basename($argv[1]) .. " " .. $argv[3])
+  return nil
+end
+
+fn case_1($dir)
+  global $calls
+  $batch = $B.pending_at_timeout($date, $pr_open, true, $deadline, $deadline, $old)
+  check($batch.pr == 749 and $batch.gold == $old and $batch.time == "2026-12-15T17:06:00Z", "pending contains batch, fallback gold and timeout")
+  $B.set_batch($dir, $batch)
+  $B.advance_cut($dir, $last)
+  check($B.defer_empty(0, $batch.pr), "empty episode deferred")
+  check(not $B.defer_empty(1, $batch.pr), "other merges still publish")
+  check($B.plan($batch, $pr_open, $last, $day).action == "none", "open batch does nothing")
+  $p = $B.plan($B.pending($dir)[0], $pr_merged, $B.last_cut($dir), $day)
+  check($p.action == "catch-up" and $p.sha == $sha and $p.since == $last and $p.until == $cut and $p.episode, "cut and window include batch")
+  $calls = []
+  $ctx = {dir: $dir, batch: $batch, commands: $B.commands($dir, $batch, $p)}
+  check($B.deliver($ctx, fn($c) = fake_gold($c), fn($c) = fake_upload($c), fn($c, $u) = fake_restart($c, $u)), "delivery completes")
+  check(deep_eq($calls, ["gold_ship.mix media_desk", "episode.mix", "gold_ship.mix primary_desk"]), "primary_desk ask follows upload")
+  $line = $B.report_line($date, $pr_merged, $after, $after, $url, "")
+  check($line == "Batch 2026-12-15 #749 merged at 07:24 · media_desk gold 7449ba410 · primary_desk gold 7449ba410 · episode " .. $url, "report after completion")
+  $cancel = $B.report_line($date, $pr_merged, $after, $before, $url, "primary_desk restart declined or unanswered")
+  return check(starts_with($cancel, "**Batch") and contains($cancel, $url) and ends_with($cancel, "unanswered**"), "report after primary_desk cancellation")
+end
+fixture(fn($dir) = case_1($dir), "15 December timeout, landing and upload")
+
+fn case_2($dir)
+  $early = merge($pr_merged, {mergedAt: "2026-12-15T16:59:00Z"})
+  $batch = $B.pending_at_timeout($date, $early, false, $deadline, $deadline, $old)
+  check($batch == nil and not exists($B.pending_path($dir)), "no pending file")
+  check($B.plan($batch, $early, $last, $day).action == "none", "no catch-up")
+  $run = path_join($dir, "media/runs/" .. $date)
+  $B.save(path_join($run, "receipt.json"), {window: {since: $last, until: $cut}, reason: nil})
+  $B.save(path_join($run, "youtube-upload.json"), {url: $url})
+  $ep = $B.load(path_join($run, "receipt.json"))
+  $rec = $B.load($B.receipt_path($dir, 749))
+  check(not exists($B.receipt_path($dir, 749)), "no batch-specific receipt on a normal day")
+  $upload = $B.episode_url($run, $early, $rec, $ep)
+  $ship_time = "2026-12-15T17:01:00Z"
+  $B.save(path_join($dir, "_var/gold/" .. $sha .. ".json"), {media_desk: {time: $ship_time, check_rc: 2, check: "INCOMPLETE", check_ok: false}, primary_desk: {time: $ship_time, check_ok: true}})
+  $desks = $B.desk_golds($dir, $dir, $sha)
+  $line = $B.report_line($date, $early, $desks.media_desk, $desks.primary_desk, $upload, "")
+  return check(contains($line, "merged at 02:59") and contains($line, "media_desk gold 7449ba410 (INCOMPLETE)") and ends_with($line, $url) and not starts_with($line, "**"), "on-time report includes the ordinary upload and INCOMPLETE gold")
+end
+fixture(fn($dir) = case_2($dir), "on-time batch")
+
+fn fake_pr_cli($dir, $prs)
+  $bin = path_join($dir, "bin")
+  mkdir($bin, {parents: true})
+  $fake = path_join($bin, "gh")
+  write_file($fake, '#!/opt/mix/bin/mix
+if args()[0] == "pr" and args()[1] == "merge" then exit(0) end
+if args()[0] == "pr" and args()[1] == "view" then
+  $p = json_parse(read_file(env("BATCH_TEST_PRS")))[args()[2]]
+  if $p != nil then
+    append_file(env("BATCH_TEST_PRS") .. ".read", args()[2] .. "\n")
+    print(json_encode($p))
+    exit(0)
+  end
+end
+append_file(env("BATCH_TEST_BLOCKED"), "unhandled fixture gh " .. join(args(), " ") .. "\n")
+exit(3)
+')
+  chmod($fake, 0o700)
+  for $cmd in ["git", "ssh", "scp", "curl", "systemctl"]
+    $guard = path_join($bin, $cmd)
+    write_file($guard, '#!/opt/mix/bin/mix
+append_file(env("BATCH_TEST_BLOCKED"), basename(script_path()) .. " " .. join(args(), " ") .. "\n")
+exit(3)
+')
+    chmod($guard, 0o700)
+  end
+  $file = path_join($dir, "prs.json")
+  $B.save($file, $prs)
+    $conf = $private
+  $conf.hub_policy_lib = path_join($private.hub_root, $private.hub_policy_lib)
+  $conf.hub_ct_lib = path_join($private.hub_root, $private.hub_ct_lib)
+  $conf.hub_root = path_join($dir, ".fixture-hub")
+  $conf.source_root = path_join($dir, "Projects/mixviu")
+  $conf_path = path_join($dir, "changelog.conf.mix")
+  write_file($conf_path, json_encode($conf))
+  return {HOME: $dir, PATH: $bin, MIXART_CHANGELOG_CONF: $conf_path, BATCH_TEST_HUB: $conf.hub_root, BATCH_TEST_PRS: $file, BATCH_TEST_BLOCKED: path_join($dir, "blocked")}
+end
+
+fn case_3($dir)
+  $hub = path_join($dir, ".fixture-hub")
+  $runner = path_join(dirname(script_path()), "catchup_batch.mix")
+  $batch = $B.pending_at_timeout($date, $pr_open, true, $deadline, $deadline, $old)
+  $B.set_batch($hub, $batch)
+  check($B.lock_run($hub), "first runner locks")
+  $env = fake_pr_cli($dir, {"749": $pr_merged})
+  $empty_env = fake_pr_cli(path_join($dir, "empty-fixture"), {})
+  $wrong_home = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 1, env: $empty_env})
+  check($wrong_home.ok, "a misplaced fixture looks empty and exits")
+  $peer = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 0.3, env: $env})
+  check($peer.timed_out and trim($peer.stderr) == "", "second run with pending waits at the lock: " .. $peer.stdout .. $peer.stderr)
+  check(trim(read_file($env.BATCH_TEST_PRS .. ".read")) == "749", "runner saw merged fixture before waiting")
+  $B.save($env.BATCH_TEST_PRS, {"749": $pr_open})
+  $open = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 1, env: $env})
+  check($open.ok and trim($open.stdout) == "", "open batch exits while the lock is held")
+  $B.save($env.BATCH_TEST_PRS, {"749": $pr_merged})
+  $rec = {date: $date, sha: $sha, media_desk_gold: $sha, episode_url: $url, until: $cut, primary_desk: "shipped"}
+  $B.finish_batch($hub, $batch, $rec)
+  $B.set_batch($hub, $batch)
+  check(funlock($B.lock_path($hub)), "release the hub lock before the completed rerun")
+  $second = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 2, env: $env})
+  $blocked = if is_file($env.BATCH_TEST_BLOCKED) then read_file($env.BATCH_TEST_BLOCKED) else "" end
+  check($second.ok and $blocked == "" and not exists(path_join($hub, "media/runs")), "completed rerun must not run gold, episode or primary_desk: " .. $blocked .. $second.stderr)
+  check(not exists($B.pending_path($hub)) and $B.last_cut($hub) == $cut and deep_eq($B.load($B.receipt_path($hub, 749)), $rec), "rerun only removes stale pending state")
+  $missing = run_argv(["/opt/mix/bin/mix", $runner, "--pr", "749"], {timeout: 2, env: $env})
+  check($missing.exit_code == 1 and trim($missing.stdout) == "batch #749 is not pending", "explicit PR names missing state")
+  $line = $B.report_line($date, $pr_merged, $after, $after, $B.load($B.receipt_path($hub, 749)).episode_url, "")
+  return check(ends_with($line, $url) and not starts_with($line, "**"), "report survives no-op rerun")
+end
+fixture(fn($dir) = case_3($dir), "concurrent and completed reruns do nothing")
+
+fn case_4($dir)
+  $batch = $B.pending_at_timeout($date, $pr_open, true, $deadline, $deadline, $old)
+  $B.set_batch($dir, $batch)
+  $B.advance_cut($dir, $last)
+  $p = $B.plan($batch, $pr_merged, $B.last_cut($dir), $evening)
+  check($p.action == "nightly" and $p.since == $last and $B.last_cut($dir) == $last and len($B.pending($dir)) == 1, "evening leaves pending and cut untouched")
+  $line = $B.report_line($date, $pr_merged, $before, $before, nil, "deferred to the nightly")
+  check(starts_with($line, "**Batch") and contains($line, "episode missing") and ends_with($line, "deferred to the nightly**"), "evening report")
+  $open = $B.report_line($date, $pr_open, $before, $before, nil, $batch.reason)
+  check(contains($open, "has not merged") and ends_with($open, "deadline**"), "open batch report")
+  $tomorrow_cut = "2026-12-16T16:50:00Z"
+  $facts = [{number: 749, sha: $sha}, {number: 751, sha: "later"}]
+  $B.record_nightly_upload($dir, $dir, $facts, $tomorrow_cut, $url, $sha)
+  check($B.last_cut($dir) == $tomorrow_cut and not exists($B.pending_path($dir)), "next nightly covers both days once")
+  return check($B.load($B.receipt_path($dir, 749)).episode_url == $url, "next nightly attributes the shared upload to the late batch")
+end
+fixture(fn($dir) = case_4($dir), "21:00 deferral and old last-cut")
+
+fn case_5($dir)
+  $snap = "upgrade-20261216T073000-7449ba41"
+  $desk = {vmid: "200"}
+  check(deep_eq($G.rollback_argv($desk, {snapshot: $snap, rollback: "pct rollback 200 " .. $snap}), [["pct", "rollback", "200", $snap, "--start", "1"]]), "whole CT rollback")
+  $root = "rpool/subvol-200-disk-0@" .. $snap
+  $cmd = "pct stop 200 && zfs rollback -r " .. $root .. " && pct start 200  (rootfs only: evidence)"
+  check(deep_eq($G.rollback_argv($desk, {snapshot: $snap, rollback: $cmd}), [["pct", "stop", "200"], ["zfs", "rollback", "-r", $root], ["pct", "start", "200"]]), "root-only rollback")
+  return check(len($G.rollback_argv($desk, {snapshot: $snap, rollback: "pct rollback 201 " .. $snap})) == 0, "another CT refused")
+end
+fixture(fn($dir) = case_5($dir), "staged rollback commands")
+
+fn fail_upload($ctx)
+  raise("FAKE_UPLOAD", "upload stopped")
+end
+
+fn case_6($dir)
+  global $calls
+  $calls = []
+  $batch = $B.pending_at_timeout($date, $pr_open, true, $deadline, $deadline, $old)
+  $B.set_batch($dir, $batch)
+  $B.advance_cut($dir, $last)
+  $p = $B.plan($batch, $pr_merged, $last, $day)
+  $ctx = {dir: $dir, batch: $batch, commands: $B.commands($dir, $batch, $p)}
+  $stopped = false
+  try
+    $B.deliver($ctx, fn($c) = fake_gold($c), fn($c) = fail_upload($c), fn($c, $u) = fake_restart($c, $u))
+  catch $err
+    $stopped = contains(to_string($err), "upload stopped")
+  end
+  return check($stopped and deep_eq($calls, ["gold_ship.mix media_desk"]) and len($B.pending($dir)) == 1 and $B.last_cut($dir) == $last, "failed upload preserves pending and never asks primary_desk")
+end
+fixture(fn($dir) = case_6($dir), "upload failure stops delivery")
+
+fn case_7($dir)
+  $clean = {rolled_back: "rolled-back", started: true, check_rc: -1, snapshot: "snap"}
+  check($G.rollback_retry($clean, false) == "retry" and $G.rollback_retry($clean, true) == "exhausted", "one automatic retry after clean rollback")
+  check($G.rollback_retry(merge($clean, {reconcile: "inspect"}), false) == "none", "reconcile still blocks")
+  $ctx = {sha: $sha, retry_media_desk: true, receipt: {media_desk: $clean}, holds: {}}
+  check($L.plan($ctx).action == "ship", "catch-up can retry a completed rollback")
+  check($L.plan(merge($ctx, {retry_media_desk: false})).action == "rolled-back-before", "ordinary nightly keeps its no-retry policy")
+  $B.set_batch($dir, {date: $date, pr: 749, reason: "pending"})
+  check($B.latch_notice($dir, 749, "media_desk", "retry exhausted"), "first failure notifies")
+  $B.set_batch($dir, {date: $date, pr: 749, reason: "pending"})
+  check(not $B.latch_notice($dir, 749, "media_desk", "retry exhausted"), "pending updates preserve the notice")
+  check($B.latch_notice($dir, 749, "media_desk", "new reason"), "new reason notifies")
+  check($B.latch_notice($dir, nil, "hub lock", "timed out"), "hub lock timeout can latch across pending batches")
+  check(not $B.latch_notice($dir, nil, "hub lock", "timed out"), "repeated lock timeout is quiet")
+  check(not $B.unlatch_notice($dir, nil, "hub lock", "different error"), "failed send cannot clear a different notice")
+  check($B.unlatch_notice($dir, nil, "hub lock", "timed out"), "failed send clears its own latch")
+  return check($B.latch_notice($dir, nil, "hub lock", "timed out"), "undelivered notice can retry")
+end
+fixture(fn($dir) = case_7($dir), "rollback retry and urgent notice latch")
+
+fn case_8($dir)
+  check(not $B.quiet($evening - 1) and $B.quiet($evening), "21:00:00 starts deferral")
+  $morning = date_parse("2026-12-16T04:00:00+10:00")
+  check($B.quiet($morning - 1) and not $B.quiet($morning), "04:00:00 ends deferral")
+  check($B.previous_batch_date(date_parse("2026-12-16T00:05:00+10:00")) == $date, "report in the small hours uses Brisbane's previous calendar day")
+  $timer = read_file(path_join($private.hub_root, $private.hub_batch_timer))
+  $calendar = trim(re_replace(filter(lines($timer), fn($l) = starts_with($l, "OnCalendar="))[0], "^OnCalendar=", ""))
+  $before_tick = run_argv_must(["systemd-analyze", "calendar", "--base-time=2026-12-16 10:09:59 UTC", $calendar], {timeout: 1, env: {TZ: "UTC"}})
+  $after_tick = run_argv_must(["systemd-analyze", "calendar", "--base-time=2026-12-16 10:10:01 UTC", $calendar], {timeout: 1, env: {TZ: "UTC"}})
+  check(contains($before_tick, "2026-12-16 10:10:00 UTC"), "20:10 AEST fallback runs")
+  return check(contains($after_tick, "2026-12-16 18:10:00 UTC"), "next fallback is 04:10 AEST")
+end
+fixture(fn($dir) = case_8($dir), "Brisbane clock and timer edges")
+
+fn case_9($dir)
+  check($B.cut_action({deferred: true}, nil) == "deferred", "deferral preserves cut")
+  check($B.cut_action({upload_disabled: true}, nil) == "disabled", "explicit disable permits cut")
+  check($B.cut_action({youtube_skipped: "no token"}, nil) == "missing-upload", "missing credentials preserve cut")
+  check($B.cut_action({ok: true}, nil) == "missing-upload", "successful exit without receipt preserves cut")
+  check($B.cut_action({ok: true}, $url) == "uploaded", "verified URL permits cut")
+  check($B.cut_action({ok: true}, $url, false) == "coverage-unrecorded", "unreadable pending state holds the cut after upload")
+  check(not $B.defer_empty([], 749), "empty merge list is not a count")
+  $history = path_join($dir, "history.jsonl")
+  write_file($history, "{ \"result\" : \"green\", \"sha\" : \"" .. $sha .. "\" }\n")
+  return check($B.green_recorded($history, $sha) and not $B.green_recorded($history, $old), "green history uses structured rows")
+end
+fixture(fn($dir) = case_9($dir), "upload cut policy and green history")
+
+fn case_10($dir)
+  $hub = path_join($dir, ".fixture-hub")
+  $older = {date: "2026-12-14", pr: 720}
+  $newer = {date: $date, pr: 749}
+  $earlier_merge = merge($pr_merged, {number: 720, mergedAt: "2026-12-15T18:00:00Z", mergeCommit: {oid: $old}})
+  $B.set_batch($hub, $newer)
+  $B.set_batch($hub, $older)
+  $B.advance_cut($hub, $last)
+  $env = fake_pr_cli($dir, {"720": $earlier_merge, "749": $pr_merged})
+  $runner = path_join(dirname(script_path()), "catchup_batch.mix")
+  $r = run_argv(["/opt/mix/bin/mix", $runner, "--dry-run"], {timeout: 1, env: $env})
+  check($r.ok and trim($r.stderr) == "", "both batches reach the runner")
+  $plans = filter(lines($r.stdout), fn($l) = contains($l, "gate relmix verdict") or contains($l, "deferred to the nightly"))
+  check(len($plans) == 2, "one run visits both pending batches")
+  return check($B.last_cut($hub) == $last and len($B.pending($hub)) == 2, "preview leaves both batches and last-cut untouched")
+end
+fixture(fn($dir) = case_10($dir), "two pending batches in one runner")
+
+fn case_11($dir)
+  $hub = path_join($dir, ".fixture-hub")
+  $B.set_batch($hub, {date: $date, pr: 749})
+  $env = fake_pr_cli($dir, {"749": $pr_open})
+  $requests = path_join($dir, "requests")
+  $env.BATCH_TEST_REQUESTS = $requests
+  $fake = path_join($dir, "bin/systemctl")
+  write_file($fake, '#!/opt/mix/bin/mix
+if not deep_eq(args(), ["--user", "start", "--no-block", "mixviu-batch-catchup.service"]) then exit(2) end
+append_file(env("BATCH_TEST_REQUESTS"), "requested\n")
+')
+  chmod($fake, 0o700)
+  $B.save(path_join($dir, ".config/mixviu-agent/token.json"), {token: "fixture", expires_unix: time() + 1800})
+  $tool = path_join(dirname(script_path()), "../../_bin")
+  $merge = ["/opt/mix/bin/mix", path_join($tool, "gh_agent.mix"), "gh", "pr", "merge", "749", "-R", "mixviu/mixviu"]
+  $queued = run_argv($merge, {timeout: 1, env: $env})
+  check($queued.ok and not exists($requests), "direct command only queued; no catch-up request")
+  $B.save($env.BATCH_TEST_PRS, {"749": $pr_merged})
+  $landed = run_argv($merge, {timeout: 1, env: $env})
+  check($landed.ok and trim($landed.stdout) == "batch catch-up requested for #749" and trim(read_file($requests)) == "requested", "direct merge requests detached catch-up")
+  $slot = run_argv(["/opt/mix/bin/mix", path_join($tool, "batch_landed.mix"), "check"], {timeout: 1, env: $env})
+  return check($slot.ok and trim($slot.stdout) == "batch catch-up requested for #749", "check slot also discovers the merge")
+end
+fixture(fn($dir) = case_11($dir), "direct merge and slot use the same trigger")
+
+fn primary_desk_fixture($dir, $prs, $answers)
+  $env = fake_pr_cli($dir, $prs)
+  $hub = path_join($dir, ".fixture-hub")
+  $env.BATCH_TEST_ANSWERS = path_join($dir, "answers.json")
+  $env.BATCH_TEST_ASKS = path_join($dir, "asks")
+  $env.BATCH_TEST_NOTICES = path_join($dir, "notices")
+  $B.save($env.BATCH_TEST_ANSWERS, $answers)
+  mkdir(path_join($hub, "_bin"), {parents: true})
+  write_file(path_join($hub, "_bin/gold_ship.mix"), '
+if len(args()) != 2 or args()[1] != "primary_desk" then
+  append_file(env("BATCH_TEST_BLOCKED"), "gold " .. join(args(), " ") .. "\n")
+  exit(2)
+end
+$lock = env("BATCH_TEST_HUB") .. "/_var/episode/nightly.lock"
+if is_file($lock) and not flock($lock) then
+  append_file(env("BATCH_TEST_BLOCKED"), "primary_desk asked while the hub lock was held\n")
+  exit(2)
+end
+funlock($lock)
+$sha = args()[0]
+$response = json_parse(read_file(env("BATCH_TEST_ANSWERS")))[$sha]
+if $response == nil then
+  append_file(env("BATCH_TEST_BLOCKED"), "unexpected primary_desk ask for " .. $sha .. "\n")
+  exit(2)
+end
+append_file(env("BATCH_TEST_ASKS"), $sha .. "\n")
+print("GOLD_STOP Mark did not confirm the primary_desk restart (ANSWER " .. $response .. "): nothing installed on primary_desk")
+exit(1)
+')
+  write_file(path_join($hub, "_bin/notify.mix"), 'append_file(env("BATCH_TEST_NOTICES"), join(args(), " ") .. "\n")')
+  return $env
+end
+
+fn delivery_receipt($sha, $until)
+  return {date: $date, sha: $sha, media_desk_gold: $sha, episode_url: $url, until: $until, primary_desk: "restart ask pending"}
+end
+
+fn case_12($dir)
+  $hub = path_join($dir, ".fixture-hub")
+  $answers = {}
+  $answers[$sha] = "cancel"
+  $env = primary_desk_fixture($dir, {"749": $pr_merged}, $answers)
+  $batch = {date: $date, pr: 749}
+  $path = $B.receipt_path($hub, 749)
+  $B.set_batch($hub, $batch)
+  $B.advance_cut($hub, $last)
+  -- Crash immediately after the receipt save, before last-cut or pending.
+  $B.save($path, delivery_receipt($sha, $cut))
+  $runner = path_join(dirname(script_path()), "catchup_batch.mix")
+  $r = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 2, env: $env})
+  check($r.ok and $B.last_cut($hub) == $cut and not exists($B.pending_path($hub)), "receipt recovers the unfinished cursor without gold or episode: " .. $r.stderr)
+  check($B.load($path).primary_desk == "restart declined" and trim(read_file($env.BATCH_TEST_ASKS)) == $sha, "durable ask is made after releasing the hub lock")
+  $again = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 2, env: $env})
+  return check($again.ok and trim(read_file($env.BATCH_TEST_ASKS)) == $sha and len($D4.owed($hub)) == 0, "declined ask is settled once")
+end
+fixture(fn($dir) = case_12($dir), "crash after batch receipt before cursor commit")
+
+fn case_13($dir)
+  $hub = path_join($dir, ".fixture-hub")
+  $answers = {}
+  $answers[$sha] = "timeout"
+  $env = primary_desk_fixture($dir, {}, $answers)
+  $B.finish_batch($hub, {pr: 749}, delivery_receipt($sha, $cut))
+  $B.finish_batch($hub, {pr: 750}, delivery_receipt($old, $cut))
+  $B.save(path_join($hub, "_var/gold/" .. $old .. ".json"), {primary_desk: {check_ok: true}})
+  -- Crash after last-cut and pending were committed, before any ask.
+  $runner = path_join(dirname(script_path()), "catchup_batch.mix")
+  $r = run_argv(["/opt/mix/bin/mix", $runner, "--pr", "749"], {timeout: 2, env: $env})
+  check($r.ok and not exists($env.BATCH_TEST_PRS .. ".read"), "primary_desk-only recovery needs no PR lookup: " .. $r.stderr)
+  check($B.load($B.receipt_path($hub, 749)).primary_desk == "restart timed out", "timeout is terminal")
+  check($B.load($B.receipt_path($hub, 750)).primary_desk == "already shipped", "verified gold settles the other ask without prompting")
+  return check(trim(read_file($env.BATCH_TEST_ASKS)) == $sha and len($D4.owed($hub)) == 0, "asks drain even without pending batches")
+end
+fixture(fn($dir) = case_13($dir), "crash after cursor commit before primary_desk ask")
+
+fn case_14($dir)
+  $hub = path_join($dir, ".fixture-hub")
+  $bad = merge($pr_merged, {number: 751, mergeCommit: {oid: "malformed"}})
+  $answers = {}
+  $answers[$old] = "unavailable"
+  $answers[$sha] = "expired"
+  $env = primary_desk_fixture($dir, {"751": $bad}, $answers)
+  $B.finish_batch($hub, {pr: 748}, delivery_receipt($old, $last))
+  $B.finish_batch($hub, {pr: 749}, delivery_receipt($sha, $cut))
+  $B.set_batch($hub, {date: $date, pr: 751})
+  $runner = path_join(dirname(script_path()), "catchup_batch.mix")
+  $r = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 2, env: $env})
+  check($r.exit_code == 1 and contains($r.stderr, "invalid merge commit for batch #751"), "later batch raises before any live action")
+  check(deep_eq(lines(trim(read_file($env.BATCH_TEST_ASKS))), [$old, $sha]), "later batch failure and earlier ask failure do not strand other asks")
+  check($B.load($B.receipt_path($hub, 748)).primary_desk == "restart ask pending", "unavailable notification leaves the ask owed")
+  check($B.load($B.receipt_path($hub, 749)).primary_desk == "restart timed out", "later primary_desk outcome was persisted")
+  return check($B.pending($hub)[0].pr == 751 and $B.last_cut($hub) == $cut, "failed batch remains pending")
+end
+fixture(fn($dir) = case_14($dir), "later delivery and earlier ask failures leave other asks runnable")
+
+fn case_15($dir)
+  $hub = path_join($dir, ".fixture-hub")
+  $env = primary_desk_fixture($dir, {}, {})
+  $path = $B.receipt_path($hub, 749)
+  $log = $path .. ".primary_desk.log"
+  $B.finish_batch($hub, {pr: 749}, merge(delivery_receipt($sha, $cut), {primary_desk_attempt: {at: now_iso(), log: $log}}))
+  write_file($log, "GOLD primary_desk restart confirmed\n")
+  $runner = path_join(dirname(script_path()), "catchup_batch.mix")
+  $r = run_argv(["/opt/mix/bin/mix", $runner], {timeout: 2, env: $env})
+  check($r.exit_code == 1 and contains($r.stderr, "restart was accepted before interruption"), "unverified gold reports an actionable failure")
+  return check(not exists($env.BATCH_TEST_ASKS) and $B.load($path).primary_desk == "restart accepted; gold unverified", "persisted consent prevents a duplicate ask")
+end
+fixture(fn($dir) = case_15($dir), "recover an answer written before the runner died")
+
+fn case_16($dir)
+  $env = fake_pr_cli($dir, {"749": $pr_merged})
+  $hub = path_join($dir, ".fixture-hub")
+  $date = $B.previous_batch_date(time())
+  $B.save(path_join($hub, "media/runs/" .. $date .. "/gold.json"), {batch: {pr: 749}})
+  $B.atomic_write($B.pending_path($hub), "{truncated")
+  $tool = path_join($private.hub_root, "_bin/daily_report.mix")
+  $r = run_argv(["/opt/mix/bin/mix", $tool, "batch"], {timeout: 2, env: $env})
+  return check($r.ok and starts_with($r.stdout, "**Batch") and contains($r.stdout, "pending batch state unreadable") and contains($r.stdout, "merged at 07:24"), "a corrupt pending file still gets a report with the batch status")
+end
+fixture(fn($dir) = case_16($dir), "daily report survives unreadable pending")
+
+fn case_17($dir)
+  $env = fake_pr_cli($dir, {"749": $pr_merged})
+  $hub = path_join($dir, ".fixture-hub")
+  $date = $B.previous_batch_date(time())
+  $B.advance_cut($hub, $cut)
+  $B.save(path_join($hub, "media/runs/" .. $date .. "/gold.json"), {batch: {pr: 749, timed_out: true, state: "OPEN"}})
+  $run = $B.catchup_run($hub, $date, 749)
+  $B.save(path_join($run, "receipt.json"), {window: {since: $last, until: $cut}})
+  $B.save(path_join($run, "youtube-upload.json"), {url: $url})
+  $checked = {check_ok: true, time: $cut}
+  $B.save(path_join($hub, "_var/gold/" .. $sha .. ".json"), {staging_desk: $checked, secondary_desk: $checked, media_desk: $checked, primary_desk: $checked})
+  $tool = path_join($private.hub_root, "_bin/daily_report.mix")
+  $report = run_argv(["/opt/mix/bin/mix", $tool, "batch"], {timeout: 2, env: $env})
+  check($report.ok and ends_with(trim($report.stdout), $url) and not starts_with($report.stdout, "**"), "manual catch-up URL appears in the report")
+  $runner = path_join(dirname(script_path()), "catchup_batch.mix")
+  $dry = run_argv(["/opt/mix/bin/mix", $runner, "--dry-run"], {timeout: 2, env: $env})
+  return check($dry.ok and starts_with($dry.stdout, "batch #749 already delivered") and ends_with(trim($dry.stdout), $url), "preview recognises manual gold and upload")
+end
+fixture(fn($dir) = case_17($dir), "manual catch-up receipts feed the preview and report")

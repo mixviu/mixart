@@ -1,0 +1,57 @@
+-- The private file is a Mix data map. A CLI selection is inherited by local children.
+fn start($argv, $required = true)
+  $args = []
+  $path = nil
+  $i = 0
+  while $i < len($argv)
+    if $argv[$i] == "--" then
+      $args = concat($args, slice($argv, $i))
+      break
+    elif $argv[$i] == "--conf" then
+      $i = $i + 1
+      if $path != nil or trim($argv[$i] ?? "") == "" or starts_with($argv[$i], "--") then
+        raise("CHANGELOG_CONF", "supply one --conf FILE")
+      end
+      $path = $argv[$i]
+    else
+      push($args, $argv[$i])
+    end
+    $i = $i + 1
+  end
+  $path = $path ?? env("MIXART_CHANGELOG_CONF")
+  if $path == "" and not $required then return {args: $args, data: {}} end
+  if $path == "" then raise("CHANGELOG_CONF", "set MIXART_CHANGELOG_CONF or pass --conf FILE") end
+  $path = realpath($path)
+  if $path == nil or not is_file($path) then raise("CHANGELOG_CONF", "private config file does not exist") end
+  $data = load_data($path)
+  if type($data) != "map" then raise("CHANGELOG_CONF", "private config must be a Mix data map") end
+  export MIXART_CHANGELOG_CONF = $path
+  return {args: $args, data: $data, path: $path}
+end
+
+fn read() = start([]).data
+
+fn lock_env($conf, $token)
+  $values = {}
+  $values[$conf.lock_token_env] = $token
+  return $values
+end
+
+fn runs($conf) = path_join($conf.hub_root, "media/runs")
+
+-- Keep tutorial files strict data. Resolve only the explicit config markers
+-- before passing a tutorial to a desk, where the private config is absent.
+fn tutorial($path, $conf)
+  $text = read_file($path)
+  for $key in ["hub_root", "operator_home", "demo_email", "demo_email_account", "demo_email_mailbox"]
+    $marker = "@" .. $key .. "@"
+    if contains($text, $marker) then
+      $value = $conf[$key]
+      if type($value) != "string" or $value == "" or json_encode($value) != ("\"" .. $value .. "\"") then
+        raise("CHANGELOG_CONF", "invalid tutorial setting " .. $key)
+      end
+      $text = replace($text, $marker, $value)
+    end
+  end
+  return $text
+end

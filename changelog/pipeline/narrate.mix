@@ -1,0 +1,36 @@
+-- Synthesise every step's `say` line (here, or on media desk under tts_host)
+-- and write <out>/narration.json {step_id: {wav, seconds, cached}}.
+--   mix narrate.mix --tutorial /abs/t.mix --out /abs/take-dir
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {tutorial: {arg: true}, out: {arg: true}})
+$t = data_parse($config.tutorial($o.opts.tutorial, $private))
+$out = $o.opts.out
+mkdir(path_join($out, "tts"))
+-- tts_host (episode.conf.mix, or MIXVIU_TTS_HOST for a rehearsal): "media desk"
+-- synthesises on media desk with its own key (media-service.mix tts, same CLI and
+-- output); anything else keeps tts.mix on this host.
+$tts_host = env("MIXVIU_TTS_HOST")
+if $tts_host == "" then $tts_host = $private.tts_host ?? "local" end
+$tts = if $tts_host == $private.media_host then [path_join(dirname(script_path()), "media-service.mix"), "tts"] else [path_join(dirname(script_path()), "tts.mix")] end
+-- Same spoken forms as build.mix (media/lexicon.conf.mix: "id" -> "eye dee").
+$lex = load_data(path_join(dirname(dirname(script_path())), "lexicon.conf.mix"))
+fn spoken($text, $lex)
+  $t = $text
+  for $w in keys($lex.say ?? {})
+    $t = re_replace($t, "\\b" + $w + "\\b", $lex.say[$w])
+  end
+  return $t
+end
+$n = {}
+$total = 0
+for $s in $t.steps
+  $wav = path_join(path_join($out, "tts"), $s.id .. ".wav")
+  $r = run_argv_must(concat(concat(["/opt/mix/bin/mix"], $tts), ["--text", spoken($s.say, $lex), "--out", $wav]), {timeout: 150})
+  $j = json_parse(trim($r))
+  $n[$s.id] = {wav: $wav, seconds: $j.seconds, cached: $j.cached}
+  $total = $total + $j.seconds
+end
+write_file(path_join($out, "narration.json"), json_encode($n, true))
+print(json_encode({steps: len($t.steps), narration_s: $total}))

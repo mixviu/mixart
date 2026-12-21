@@ -1,0 +1,29 @@
+-- Lab tutorial: twin-pane basics in dopus over the Bus.
+-- Works only on the disposable demo tree /var/tmp/dopus-demo inside primary desk
+-- (seed_dopus.mix re-creates it before each take).
+{
+  id: "dopus-basics",
+  title: "Twin-pane file management with Dopus",
+  covers: ["apps/dopus"],
+  apps: ["dopus"],
+  target: {app_id: "dev.mixos.dopus"},
+  max_seconds: 150,
+  setup: [["dopus", "dopus.dialog", {open: nil}],
+          ["dopus", "dopus.open", {paths: ["/var/tmp/dopus-demo/left"], pane: "left"}],
+          ["dopus", "dopus.open", {paths: ["/var/tmp/dopus-demo/right"], pane: "right"}]],
+  steps: [
+    {id: "intro", say: "Dopus is MixViu's twin-pane file manager. Here a Mix script drives it over the Bus, one step at a time.",
+      do: [], hold: 0.6},
+    {id: "open", say: "Open the photos folder in the left pane.",
+      do: [["dopus", "dopus.open", {paths: ["/var/tmp/dopus-demo/left/photos"], pane: "left"}]], hold: 0.8},
+    {id: "select", say: "Make the left pane active, and select the first photo.",
+      do: [["dopus", "nav.switch-pane", {}, {unless: ["dopus.state", "panes", 0, "active"]}], ["dopus", "selection.first", {}]], hold: 0.8},
+    {id: "copy", say: "Copy it to the other pane. The copy appears on the right straight away.",
+      do: [["dopus", "file.copy-other-pane", {}]], hold: 1.0},
+    {id: "folder", say: "Switch to the right pane and make a new folder called Holiday.",
+      do: [["dopus", "nav.switch-pane", {}, {unless: ["dopus.state", "panes", 1, "active"]}], ["dopus", "file.new-folder", {}],
+           ["dopus", "dopus.dialog", {answer: "ok", name: "Holiday"}]], hold: 1.0},
+    {id: "outro", say: "Every step was an ordinary Bus call, so an agent, a key or a menu can do exactly the same.",
+      do: [], hold: 1.0}
+  ]
+}

@@ -1,0 +1,30 @@
+-- Lab tutorial: Markdown notes in the editor: split preview, typing, replace all, save.
+-- take.mix copies each seed (tutorial-relative source -> absolute destination) before the take.
+{
+  id: "ced-markdown",
+  title: "Markdown notes with a live preview",
+  covers: ["apps/ced", "libraries/viu/documents"],
+  apps: ["ced"],
+  target: {app_id: "mixviu.ced"},
+  max_seconds: 150,
+  seed: {"demo/notes.seed.md": "@hub_root@/media/runs/demo/notes.md"},
+  setup: [["ced", "ced.open", {paths: ["@hub_root@/media/runs/demo/notes.md"]}], ["ced", "file.reload", {}], ["ced", "view.markdown.source", {}]],
+  steps: [
+    {id: "intro", say: "The editor understands Markdown. Let's open a notes file and watch the preview follow every edit.",
+      do: [], hold: 0.6},
+    {id: "open", say: "Open the notes. It is plain Markdown: a list of tasks and a small table.",
+      do: [["ced", "ced.open", {paths: ["@hub_root@/media/runs/demo/notes.md"]}]], hold: 1.0},
+    {id: "split", say: "Switch to split view. The source stays on the left, and the rendered page appears on the right.",
+      do: [["ced", "view.markdown.split", {}]], hold: 1.2},
+    {id: "type", say: "Type a title at the top. The preview updates as the text arrives.",
+      do: [["ced", "ced.select", {anchor: {line: 1, col: 1}, head: {line: 1, col: 1}}],
+           ["ced", "ced.type", {text: "# Daily notes\n\n"}]], hold: 1.2},
+    {id: "replace", say: "Now mark every task as done in one step: replace all, from TODO to DONE. The list and the table change together.",
+      do: [["ced", "search.replace_all", {args: {pattern: "TODO", replacement: "DONE"}}]], hold: 1.5},
+    {id: "preview", say: "Preview mode hides the source when you only want to read.",
+      do: [["ced", "view.markdown.preview", {}]], hold: 1.2},
+    {id: "save", say: "Back to the source, and save. Every step here was a Bus call, so an agent can do exactly the same.",
+      do: [["ced", "view.markdown.source", {}], ["ced", "file.save", {}]], hold: 1.0}
+  ],
+  cleanup: [["ced", "file.close", {}]]
+}

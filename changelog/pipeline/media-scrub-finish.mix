@@ -1,0 +1,46 @@
+-- Finish a media desk scrub whose pack step failed after the items were moved into
+-- /root/media desk-scrub-<stamp> (2026-11-27: tar_pack refuses absolute symlinks).
+-- Records and drops symlinks, packs, copies to primary desk, verifies, then removes
+-- the staging dir and applies the neutral replacements.
+--   mix media-scrub-finish.mix
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$H = $private.operator_home
+$local_dir = path_join($private.hub_root, "_var/" .. $private.media_host .. "-scrub")
+fn remote($src, $bind, $t)
+  $x = ssh_mix($private.media_host, $src, {bindings: $bind, timeout: $t})
+  if not $x.ok then raise("MEDIA_DESK", trim($x.stderr) .. " " .. trim($x.stdout)) end
+  return trim($x.stdout)
+end
+$stages = json_parse(remote("print(json_encode(filter(glob($prefix .. \"*\"), fn($p) = is_dir($p))))", {prefix: $private.media_scrub_prefix}, 60))
+if len($stages) != 1 then raise("STAGE", "expected one staging dir, found " .. json_encode($stages)) end
+$s = $stages[0]
+$t = $s .. ".tar"
+$res = json_parse(remote("$links = []
+for $f in walk($s)
+  $l = run_argv([\"readlink\", $f])
+  if $l.exit_code == 0 then
+    push($links, {path: replace($f, $s .. \"/\", \"\"), target: trim($l.stdout)})
+    run_argv_must([\"rm\", \"-f\", $f])
+  end
+end
+write_file(path_join($s, \"SYMLINKS.json\"), json_encode($links, true))
+tar_pack($s, $t)
+run_argv_must([\"chmod\", \"0600\", $t])
+print(json_encode({sha: hash_file($t, \"sha256\"), links: $links}))", {s: $s, t: $t}, 900))
+$local_tar = path_join($local_dir, basename($t))
+run_argv_must(["install", "-d", "-m", "0700", $local_dir])
+run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $private.media_host .. ":" .. $t, $local_tar], {timeout: 600})
+run_argv_must(["chmod", "0600", $local_tar])
+if hash_file($local_tar, "sha256") != $res.sha then raise("COPY", "archive digest mismatch; staging dir kept on media_desk") end
+$n = len(tar_list($local_tar))
+print("archived " .. $local_tar .. " (" .. to_string($n) .. " entries) sha256 " .. $res.sha .. "; symlinks dropped " .. json_encode($res.links))
+print(remote("run_argv_must([\"rm\", \"-rf\", $s])
+run_argv_must([\"shred\", \"-u\", $t])
+run_argv_must([\"install\", \"-d\", \"-m\", \"0700\", \"-o\", $uid, \"-g\", $gid, path_join($h, \".ssh\")])
+write_file(path_join($h, \".gitconfig\"), \"[user]\\n\\tname = MixViu demo\\n\\temail = demo@example.com\\n[init]\\n\\tdefaultBranch = main\\n\")
+run_argv_must([\"chown\", $uid .. \":\" .. $gid, path_join($h, \".gitconfig\")])
+$m = path_join($h, \"Projects/mixviu\")
+if is_dir($m) then run_argv_must([\"runuser\", \"-u\", $login, \"--\", \"git\", \"-c\", \"safe.directory=*\", \"-C\", $m, \"remote\", \"set-url\", \"origin\", \"https://github.com/mixviu/mixviu.git\"]) end
+print(\"staging removed; neutral .gitconfig; mixviu remote https\")", {s: $s, t: $t, h: $H, uid: $private.session_uid, gid: $private.session_gid, login: $private.operator_user}, 300))

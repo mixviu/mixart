@@ -1,0 +1,28 @@
+-- Tutorial: Bus Tap retake after PR #143 (gold 6bb5f9a1). The first take
+-- (bus-tap-basics, gold b215ac4f) showed ~70 msg/s on an idle desk: panel
+-- polls of tray.list and settings.get. This take shows the same desk quiet.
+-- Numbers from viu-82's primary desk sample (_doc/2026-11-15-viu-baseline-first-reading.md).
+{
+  id: "bus-tap-quiet",
+  title: "Bus Tap: the quiet desk",
+  covers: ["apps/bustap", "share/scenes/panel"],
+  apps: ["bustap"],
+  target: {app_id: "mixviu.bustap"},
+  max_seconds: 150,
+  setup: [["bustap", "!bustap.window", {action: "maximize"}], ["bustap", "bustap.filter", {hide: [], own: false, text: "", services: [], commands: [], directions: []}],
+          ["bustap", "bustap.pause", {on: false}],
+          ["bustap", "bustap.clear", {}]],
+  steps: [
+    {id: "intro", say: "This is Bus Tap again, on the same desk as the first video. Last time an idle desk sent about seventy messages a second: the panel polled the tray and read eighty kilobytes of settings every few seconds.",
+      do: [], hold: 2.0},
+    {id: "quiet", say: "Those polls are gone. Nothing is hidden and no filter is set, yet the table barely moves. The panel now waits for change notices instead of asking.",
+      do: [], hold: 6.0},
+    {id: "numbers", say: "On this desk the shell host went from forty-seven wake-ups a second to under one, and the compositor from forty-one to under one.",
+      do: [], hold: 3.0},
+    {id: "call", say: "Traffic still shows the moment there is some. Ask the compositor for its window list, and the request and reply arrive straight away.",
+      do: [["comp", "!comp.windows.list", {}], ["comp", "!comp.windows.list", {}]], hold: 3.0},
+    {id: "outro", say: "A quiet Bus makes every real message easy to see, for people and for agents.",
+      do: [], hold: 2.5}
+  ],
+  cleanup: [["bustap", "bustap.filter", {hide: [], text: ""}], ["bustap", "bustap.pause", {on: false}]]
+}

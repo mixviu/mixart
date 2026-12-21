@@ -1,0 +1,314 @@
+-- Lab tutorial runner (trial). Runs INSIDE the desk (via in-primary-desk.mix), so it
+-- talks to that desk's Bus. Narration WAVs are synthesised beforehand on the
+-- host by narrate.mix (secrets stay on the host); this reads their durations.
+--   mix run.mix --tutorial /abs/t.mix --out /abs/take-dir --mode test|stills|record
+-- test:   steps and cleanup only (no capture).
+-- stills: one comp.capture.frame PNG of the app window after each step.
+-- record: comp.record.start/marker/stop on the app window (needs comp.record).
+-- Writes <out>/actions.jsonl and <out>/take.json. Never touches audio,
+-- devices, network or display power.
+
+-- Run as a named Bus citizen (`mix --serve run.mix --name take-NAME`) so
+-- services that require a caller identity (the OSD) accept its calls; a plain
+-- `mix run.mix` is refused UNAUTHENTICATED by osd.* (2026-12-07). `--serve`
+-- takes no script arguments (Mix gap), so with no arguments the options come
+-- from run.opts.json beside this script: {tutorial, out, mode}.
+$o = getopt(args(), {tutorial: {arg: true}, out: {arg: true}, mode: {arg: true}, "tutorial-dir": {arg: true}})
+$optf = path_join(dirname(script_path()), "run.opts.json")
+if len(args()) == 0 and is_file($optf) then $o = {opts: read_json($optf), errors: [], rest: []} end
+$t = load_data($o.opts.tutorial)
+$out = $o.opts.out
+$mode = $o.opts.mode ?? "test"
+mkdir($out)
+$narr = if exists(path_join($out, "narration.json")) then read_json(path_join($out, "narration.json")) else {} end
+$log = []
+$t0 = monotonic()
+
+fn stamp($t0)
+  return round((monotonic() - $t0) * 1000000)
+end
+
+fn find_window($app_id)
+  send "comp" "comp.windows.list" body={} timeout=5
+  if $rc != 0 then return nil end
+  for $w in $reply.windows
+    if $w.app_id == $app_id then return {id: $w.id, generation: $w.generation} end
+  end
+  return nil
+end
+
+-- {read_file: NAME} in a param is replaced by that file's text (tutorial folder).
+fn resolve($v, $dir)
+  if type($v) == "map" then
+    if $v.read_file != nil and len(keys($v)) == 1 then return read_file(path_join($dir, $v.read_file)) end
+    -- {pick: {app, cmd, args, path: [k, ...]}}: a value read from a Bus query now
+    if $v.pick != nil and len(keys($v)) == 1 then
+      $p = $v.pick
+      $pb = json_encode($p.args ?? {})
+      $pc = $p.cmd
+      send $p.app $pc body=$pb timeout=20
+      -- {pick: {..., re: PATTERN}}: for a text reply, the first capture of
+      -- the first match, as a number when it is all digits (term.tabs).
+      if $p.re != nil then
+        $m = re_find(to_string($result ?? ""), $p.re)
+        if len($m) == 0 then return nil end
+        $g = $m[0].groups[0]
+        $val = if re_match($g, "^[0-9]+$") then to_number($g) else $g end
+        if $p.cmd == "term.tabs" and contains($pre_tabs, $val) then raise("WRONG_TAB", "pick resolved term tab " .. to_string($val) .. ", which existed before this take started (" .. json_encode($pre_tabs) .. "); refusing to type into or close it") end
+        return $val
+      end
+      $x = $reply
+      for $k in $p.path ?? []
+        $x = if $x == nil then nil else $x[$k] end
+      end
+      return $x
+    end
+    $o = {}
+    for $k in keys($v)
+      $o[$k] = resolve($v[$k], $dir)
+    end
+    return $o
+  end
+  if type($v) == "list" then return map($v, fn($x) = resolve($x, $dir)) end
+  return $v
+end
+
+fn execute($app, $id, $params)
+  -- "<app>.x" names a direct Bus command; anything else is an action id for <app>.execute
+  if starts_with($id, "!") then
+    $cmd = substr($id, 1)
+    $body = json_encode($params)
+  elif starts_with($id, $app .. ".") then
+    $cmd = $id
+    $body = json_encode($params)
+  else
+    $cmd = $app .. ".execute"
+    $body = if len(keys($params)) == 0 then json_encode({id: $id}) else json_encode({id: $id, params: $params}) end
+  end
+  send $app $cmd body=$body timeout=15
+  return {rc: $rc, result: $result}
+end
+
+-- Launch or raise the app, then find its window.
+$app = $t.apps[0]
+$show = $app .. ".show"
+send $app $show body={} timeout=10
+if $rc != 0 and not port_exists($app) then
+  $appdir = "/opt/mix/share/mixviu/apps/" .. $app
+  -- an app's launch.mix is a viu-host hook (it reads $app_args and
+  -- viu_app_dirs), not a standalone script: always start through viu run
+  $launch = ["/opt/mix/bin/viu", "run", $appdir]
+  spawn($launch, {detach: true})
+end
+$win = nil
+$windows_seen = nil
+for $i in range(0, if $mode == "test" then 8 else 80 end)
+  if port_exists($app) then $win = find_window($t.target.app_id) end
+  if $win != nil then break end
+  sleep(0.25)
+end
+-- Whole-screen capture needs no window; window capture does.
+if $win == nil and ($t.capture ?? "output") == "window" then raise("NO_WINDOW", "no window for " .. $t.target.app_id) end
+if $win == nil then
+  send "comp" "comp.windows.list" body={} timeout=5
+  $windows_seen = if $rc == 0 then map($reply.windows ?? [], fn($w) = $w.app_id) else "comp unavailable" end
+  print("no window for " .. $t.target.app_id .. "; app_ids on screen: " .. json_encode($windows_seen))
+end
+-- Clear the stage for whole-screen takes: minimise every other window (a
+-- shared desk shows private browsers, terminals, paths), restore after.
+$hidden = []
+if $mode != "test" and ($t.capture ?? "output") == "output" then
+  send "comp" "comp.windows.list" body={} timeout=5
+  if $rc == 0 then
+    for $w in $reply.windows ?? []
+      if $w.app_id != $t.target.app_id and $w.minimized != true then
+        $wb = json_encode({id: $w.id, generation: $w.generation})
+        send "comp" "comp.window.minimize" body=$wb timeout=5
+        if $rc == 0 then push($hidden, {id: $w.id, generation: $w.generation, app_id: $w.app_id}) end
+      end
+    end
+  end
+  print("stage: minimised " .. json_encode(map($hidden, fn($h) = $h.app_id)))
+  if $win != nil then
+    $fb = json_encode({id: $win.id, generation: $win.generation, raise: true})
+    send "comp" "comp.window.focus" body=$fb timeout=5
+  end
+  sleep(0.5)
+end
+-- Tabs that existed before the take belong to someone else (2026-11-27: a
+-- take picked the active tab, a live Claude session, typed into it and
+-- closed it). Any term.tabs pick that resolves to one of these aborts.
+$pre_tabs = []
+send "term" "term.tabs" body={} timeout=5
+if $rc == 0 then $pre_tabs = map(re_find(to_string($result ?? ""), "id=(\\d+)"), fn($m) = to_number($m.groups[0])) end
+$tdir = $o.opts["tutorial-dir"] ?? dirname($o.opts.tutorial)
+-- clean: desk-local scratch files a take re-creates (exports refuse to
+-- overwrite). Only paths under /var/tmp/, removed inside the desk.
+for $p in $t.clean ?? []
+  if starts_with($p, "/var/tmp/") and not contains($p, "..") then
+    run_argv(["rm", "-f", "--", $p])
+    print("clean " .. $p)
+  else
+    eprint("clean: refused " .. $p .. " (only /var/tmp/ paths)")
+  end
+end
+for $c in $t.setup ?? []
+  $r = execute($c[0], $c[1], resolve($c[2], $tdir))
+  print("setup " .. $c[1] .. " rc=" .. to_string($r.rc))
+end
+
+-- Save what the take will change, to put it back afterwards.
+$saved = nil
+if $t.restore != nil then
+  $rd = $t.restore.read
+  send $app $rd body="{}" timeout=10
+  if $rc != 0 then raise("RESTORE", $rd .. " rc " .. to_string($rc) .. ": " .. to_string($result)) end
+  $src = if $t.restore.from != nil then $reply[$t.restore.from] else $reply end
+  $saved = {}
+  for $f in $t.restore.fields
+    if $src[$f] != nil then $saved[$f] = $src[$f] end
+  end
+  write_file(path_join($out, "restore.json"), json_encode($saved))
+  print("saved " .. json_encode($saved))
+end
+
+$rec = nil
+$record_error = nil
+$record_fallback = nil
+$auto = $mode == "auto"
+if $mode == "auto" then
+  send "comp" "comp.record.status" body={} timeout=5
+  $mode = if $rc >= 0 and $rc < 10 then "record" else "stills" end
+  -- viud allows one recording at a time: a tutorial whose own steps start a
+  -- recording would be refused (record_busy) inside a recorded take, so it
+  -- gets stills (TODO-media, 2026-11-20).
+  if $mode == "record" and contains(json_encode({setup: $t.setup ?? [], steps: $t.steps ?? []}), "comp.record.start") then
+    $mode = "stills"
+    print("auto mode: the tutorial starts its own recording; stills")
+  end
+  print("auto mode: " .. $mode)
+end
+if $mode == "record" then
+  -- Mark 2026-11-13: whole screen, all windows, pointer shown (window-only via target: "window").
+  $target = if ($t.capture ?? "output") == "window" then {window: $win} elif $t.output != nil then {output: $t.output} else {} end
+  -- send's body= must be a JSON string: a bare map literal arrives as a
+  -- non-object and comp refuses it (2026-11-14, first record-mode take)
+  $rb = json_encode({request_id: $t.id .. "-" .. to_string(round(time())), target: $target, path: path_join($out, "video.vfl"), fps: 30, cursor: $t.pointer_visible ?? true, max_seconds: $t.max_seconds})
+  send "comp" "comp.record.start" body=$rb timeout=10
+  if $rc != 0 then
+    -- do not raise here: the stage (minimised windows, saved settings) must
+    -- still be put back below
+    $record_error = "comp.record.start rc " .. to_string($rc) .. ": " .. to_string($result)
+    eprint("RECORD: " .. $record_error)
+    -- auto mode falls back to stills when the desk cannot record (no
+    -- recorder, or a refused start). viud records lossless .vfl takes since
+    -- #162; assemble.mix reads them on the legacy render host with `mixd vfl export` (#191).
+    -- An explicit --mode record still fails.
+    if $auto then
+      $record_fallback = $record_error
+      $record_error = nil
+      $mode = "stills"
+      print("auto mode: record unavailable, falling back to stills")
+    end
+  else
+    $rec = $reply
+  end
+end
+
+$ok = $record_error == nil
+for $s in (if $ok then $t.steps else [] end)
+  $m = nil
+  if $rec != nil then
+    $mb = json_encode({session: $rec.session, label: $s.id})
+    send "comp" "comp.record.marker" body=$mb timeout=5
+    $m = $reply
+  end
+  $start_us = stamp($t0)
+  $results = []
+  for $a in $s.do
+    -- optional 4th element {unless: [query, key, key...]}: skip when that state value is truthy
+    if len($a) > 3 and $a[3].unless != nil then
+      $u = $a[3].unless
+      $q = $u[0]
+      send $a[0] $q body="{}" timeout=10
+      $v = $reply
+      for $k in slice($u, 1)
+        $v = if $v == nil then nil else $v[$k] end
+      end
+      if $v == true then
+        push($results, {app: $a[0], action: $a[1], skipped: "unless " .. json_encode($u)})
+        continue
+      end
+    end
+    $r = execute($a[0], $a[1], resolve($a[2], $tdir))
+    push($results, {app: $a[0], action: $a[1], params: $a[2], rc: $r.rc, result: substr(to_string($r.result), 0, 300)})
+    if $r.rc < 0 or $r.rc >= 10 then $ok = false end
+  end
+  $say = $narr[$s.id] ?? {seconds: 0}
+  -- Pace to the narration: hold for the line plus the step's hold.
+  $wait = max($say.seconds + 0.4, $s.hold ?? 0.5)
+  $still = nil
+  if $mode == "stills" then
+    sleep(0.8)
+    $still = path_join($out, "still-" .. $s.id .. ".png")
+    $cap = if ($t.capture ?? "output") == "window" then {window: $win, path: $still, cursor: true} else {path: $still, cursor: true} end
+    $capw = json_encode($cap)
+    send "comp" "comp.capture.frame" body=$capw timeout=10
+    if $rc != 0 then raise("CAPTURE", "comp.capture.frame rc " .. to_string($rc) .. ": " .. to_string($result)) end
+  end
+  if $mode != "test" then sleep($wait) end
+  -- Record mode keeps a still of each step's end state too (Mark,
+  -- 2026-11-20: stills are a requirement in their own right: thumbnails,
+  -- deck shots, docs; and assemble.mix falls back to them if the .vfl
+  -- route fails). Taken after the hold so the recording's timing is
+  -- unchanged; a failed capture is logged, never fatal.
+  $still_error = nil
+  if $mode == "record" then
+    $still = path_join($out, "still-" .. $s.id .. ".png")
+    $cap = if ($t.capture ?? "output") == "window" then {window: $win, path: $still, cursor: true} else {path: $still, cursor: true} end
+    $capw = json_encode($cap)
+    send "comp" "comp.capture.frame" body=$capw timeout=10
+    if $rc != 0 then
+      $still_error = "comp.capture.frame rc " .. to_string($rc) .. ": " .. to_string($result)
+      $still = nil
+      eprint("STILL: " .. $still_error)
+    end
+  end
+  push($log, {step: $s.id, t_us: $start_us, marker: $m, actions: $results, narration_s: $say.seconds, hold_s: $wait, still: $still, still_error: $still_error})
+  if not $ok then break end
+end
+
+$final = nil
+if $rec != nil then
+  $sb = json_encode({session: $rec.session})
+  send "comp" "comp.record.stop" body=$sb timeout=60
+  $final = $reply
+end
+
+if $saved != nil then
+  $wr = $t.restore.write
+  $sw = json_encode($saved)
+  send $app $wr body=$sw timeout=10
+  print("restored rc=" .. to_string($rc) .. " " .. $sw)
+end
+
+for $h in $hidden
+  $hb = json_encode({id: $h.id, generation: $h.generation})
+  send "comp" "comp.window.restore" body=$hb timeout=5
+end
+
+-- Cleanup params go through resolve() like steps (a term.type cleanup names
+-- its tab with {pick: ...}; unresolved, the tab id was a map and the typed
+-- rm never ran), and each action gets a moment so a typed command runs
+-- before a following tab.close.
+for $c in $t.cleanup ?? []
+  $cw = json_encode(resolve($c[2], $tdir))
+  send $c[0] $c[1] body=$cw timeout=10
+  sleep(0.8)
+end
+
+write_file(path_join($out, "actions.jsonl"), join(map($log, fn($e) = json_encode($e)), "\n") .. "\n")
+$take = {tutorial: $t.id, mode: $mode, ok: $ok, window: $win, steps: len($log), wall_s: monotonic() - $t0, record: $rec, record_final: $final, record_fallback: $record_fallback}
+write_file(path_join($out, "take.json"), json_encode($take, true))
+print(json_encode($take))
+if not $ok then exit(1) end

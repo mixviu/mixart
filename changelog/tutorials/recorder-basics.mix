@@ -1,0 +1,51 @@
+-- Demo: the compositor's own recorder (mixviu #162, gold 944818df), driven
+-- from the terminal over the Bus. Records the Term window to a lossless .vfl
+-- directory under /var/tmp inside the desk, then reads the counters. No
+-- ffmpeg involved. Harmless: one scratch directory, removed in cleanup.
+{
+  id: "recorder-basics",
+  title: "Recording a window without ffmpeg",
+  covers: ["engines/viud/crates/recorder", "engines/viud/crates/policy-host", "libraries/media/vfl", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "recorder"}]],
+  steps: [
+    {id: "intro", say: "The compositor can now record a window by itself, with no ffmpeg anywhere on the desk. Let's drive it from the terminal, over the Bus.",
+      do: [], hold: 0.6},
+    {id: "status", say: "Ask the recorder for its status. It is idle, and the only encoder it offers is V F L, the new lossless format.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.status\" body={}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({state: $reply.state, encoders: $reply.encoders}))\n"}]], hold: 1.2},
+    {id: "window", say: "Find this terminal's own window in the compositor's window list. A recording targets a window by its id and generation.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.windows.list\" body={}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$w = filter($reply.windows, fn($x) = $x.app_id == \"mixviu.term\")[0]\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({id: $w.id, generation: $w.generation}))\n"}]], hold: 1.2},
+    {id: "start", say: "Start recording that window into a directory that does not exist yet. The compositor refuses to overwrite anything.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$p = \"/var/tmp/demo-\" .. to_string(round(time())) .. \".vfl\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$b = json_encode({request_id: basename($p), target: {window: {id: $w.id, generation: $w.generation}}, path: $p, max_seconds: 60})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.start\" body=$b\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$s = $reply.session\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(\"recording \" .. $p)\n"}]], hold: 1.5},
+    {id: "work", say: "Now give it something to record. Each change on screen becomes a frame. A quiet screen costs almost nothing, because unchanged frames are stored as repeats.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(map(range(1, 13), fn($n) = $n * $n)))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(\"recorded by the compositor\")\n"}]], hold: 2.0},
+    {id: "live", say: "While it runs, the status shows live counters: frames, actual screen reads, and drops.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.status\" body={}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({state: $reply.state, frames: $reply.frames, readbacks: $reply.readbacks, dropped: $reply.dropped}))\n"}]], hold: 1.5},
+    {id: "stop", say: "Stop. The compositor drains its writer, syncs the files and publishes the whole directory in one step.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$sb = json_encode({session: $s})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.stop\" body=$sb\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({frames: $reply.frames, repeated: $reply.repeated, dropped: $reply.dropped, bytes: $reply.bytes, error: $reply.error}))\n"}]], hold: 1.5},
+    {id: "files", say: "And here is the take on disk: a directory of checked, compressed records, ready for the reader still to come.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(map(glob($p .. \"/*\"), fn($f) = basename($f))))\n"}]], hold: 1.5},
+    {id: "outro", say: "Every call here was an ordinary Bus request, so a script or an agent can record its own takes the same way.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-r\", \"--\", $p])\n"}],
+            ["term", "term.execute", {id: "tab.close"}]]
+}

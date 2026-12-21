@@ -1,0 +1,44 @@
+-- Wait for the take host to be quiet before a recording starts (2026-11-21).
+-- the legacy render host, primary desk, media desk and the a build worker worker share the hypervisor: a take recorded while
+-- Chrome rendered on the legacy render host dropped 18 frames (readback 44 ms); three quiet
+-- retakes of the same part dropped none (5.9-6.8 ms). Same cause as the
+-- single drop in the 2026-11-20 nightly. Checks: the hypervisor 1-minute load and any
+-- headless Chrome on the legacy render host (deck rendering; an open Chrome window does not
+-- count; a build worker builds show up in the hypervisor's load).
+--   mix quiet.mix [--out FILE.json] [--wait SECONDS] [--max-load N]
+-- Exit 0 when quiet; 3 when still busy after --wait (default 900 s). The
+-- caller records anyway and keeps the JSON as evidence, so the nightly
+-- finishes; a busy take is then reported, never a silent pass.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {out: {arg: true}, wait: {arg: true}, "max-load": {arg: true}})
+$wait = to_number($o.opts.wait ?? "900")
+$max_load = to_number($o.opts["max-load"] ?? "6")
+
+fn sample($max_load)
+  $l = run_argv(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", $private.hypervisor_host, "cat", "/proc/loadavg"], {timeout: 20})
+  $load = if $l.exit_code == 0 then to_number(fields($l.stdout)[0]) else nil end
+  -- select by process name (a shell whose command line merely mentions
+  -- chrome never matches), then keep only headless ones
+  $c = run_argv(["pgrep", "-a", "chrome"], {timeout: 10})
+  $chrome = len(filter(split(trim($c.stdout), "\n"), fn($l) = contains($l, "--headless")))
+  $why = []
+  if $load == nil then push($why, "hypervisor load unreadable") elif $load > $max_load then push($why, "hypervisor load " .. to_string($load) .. " > " .. to_string($max_load)) end
+  if $chrome > 0 then push($why, to_string($chrome) .. " local headless Chrome process(es)") end
+  return {t: date_format(time(), "%Y-%m-%dT%H:%M:%S"), hypervisor_load1: $load, cos_chrome: $chrome, busy: $why}
+end
+
+$t0 = monotonic()
+$s = sample($max_load)
+$waited = []
+while len($s.busy) > 0 and monotonic() - $t0 < $wait
+  push($waited, $s)
+  eprint("quiet.mix: waiting: " .. join($s.busy, "; "))
+  sleep(30)
+  $s = sample($max_load)
+end
+$res = {quiet: len($s.busy) == 0, final: $s, waited_s: round(monotonic() - $t0), busy_samples: len($waited), first_busy: if len($waited) > 0 then $waited[0] else nil end}
+if $o.opts.out != nil then write_file($o.opts.out, json_encode($res, true)) end
+print(json_encode($res))
+if not $res.quiet then exit(3) end

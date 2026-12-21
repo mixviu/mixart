@@ -1,0 +1,34 @@
+-- Tutorial: driving the native Deck app over the Bus (mixviu #210, #215;
+-- gold 7ad2570f on primary desk): open, goto, next, prev, state, play. Uses the
+-- shipped reference deck. Setup asks comp for fullscreen explicitly (see
+-- deck-play.mix and TODO-viud, 2026-11-22).
+{
+  id: "deck-basics",
+  title: "Driving a deck over the Bus",
+  covers: ["apps/deck", "apps/deck/core.mix", "apps/deck/contract.json"],
+  apps: ["deck"],
+  target: {app_id: "mixviu.deck"},
+  max_seconds: 180,
+  setup: [["comp", "!comp.window.fullscreen", {id: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "id"]}}, generation: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "generation"]}}}]],
+  steps: [
+    {id: "open", say: "Deck dot open takes the absolute path of a deck file. The app validates every slide before it lets go of the deck it already has, then shows the first slide at step zero.",
+      do: [["deck", "deck.open", {path: "/opt/mix/share/mixviu/apps/deck/examples/vfl-self-recording.json"}]], hold: 1.0},
+    {id: "goto", say: "Deck dot goto jumps by slide id. With no step it lands on step zero: here, a single card saying what was wrong before.",
+      do: [["deck", "deck.goto", {slide: "before"}]], hold: 1.0},
+    {id: "next", say: "Deck dot next reveals the next build step. This slide has two, so the second card joins the first. The canvas is sixteen hundred by nine hundred logical pixels, letterboxed to fit any screen.",
+      do: [["deck", "deck.next", {}]], hold: 1.0},
+    {id: "next2", say: "Past the last build, next moves to the following slide and starts it at step zero.",
+      do: [["deck", "deck.next", {}]], hold: 1.0},
+    {id: "prev", say: "Prev walks back the same way: to the end of the slide before.",
+      do: [["deck", "deck.prev", {}]], hold: 1.0},
+    {id: "step", say: "Goto also takes a step. The reader slide has three builds, numbered from zero, so step two shows all of it at once, without the entrances.",
+      do: [["deck", "deck.goto", {slide: "reader", step: 2}]], hold: 1.2},
+    {id: "play", say: "Deck dot play is the timed version: for each slide, one start time per build plus an end time. This one has two builds, so three numbers. The entrances are sampled from the render clock as they play.",
+      do: [["deck", "deck.play", {slides: ["privacy"], beats: [[0.9, 4.0, 7.5]]}]], hold: 8.0},
+    {id: "state", say: "Deck dot state reports the path, slide, step, and whether the play finished. Every verb is also listed by deck dot actions with its schema, so an agent can drive a talk without knowing anything about this app.",
+      do: [["deck", "deck.state", {}], ["deck", "deck.actions", {}]], hold: 1.0},
+    {id: "closing", say: "Back to manual control: goto the closing slide. Open, goto, next, prev, play and state, plus actions and execute for agents: eight verbs, and that's the whole Deck app.",
+      do: [["deck", "deck.goto", {slide: "closing"}]], hold: 1.2}
+  ],
+  cleanup: []
+}

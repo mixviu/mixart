@@ -1,0 +1,38 @@
+-- DO NOT RUN until _doc/TODO-media.md "Term takes type into, and close,
+-- whatever tab is active" is fixed: on 2026-11-27 this take typed into and
+-- closed a live Claude session tab on primary desk.
+-- Demo: where the Bus history lives after mixviu #297/#298 (gold 42f15fc6).
+-- The session unit sets LOGS_DIRECTORY=@{var}/session/%i/log/noded, so the
+-- history no longer follows the profile's MIX_VAR. A reader asks noded for
+-- the path (log port, log.props.get -> config.log_path) instead of
+-- recomputing it. Read-only; owner names are left out of the output (stat
+-- %A %n, du), and every name shown is a local primary desk path. Probed on primary desk
+-- 2026-11-27 (runs/2026-11-26/tools/probe3.mix).
+{
+  id: "history-where",
+  title: "Bus history: ask the broker where it writes",
+  covers: ["services/noded", "share/layout", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "history"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]],
+  steps: [
+    {id: "ask", say: "Since this week's gold, the Bus history has a new home. Don't work the path out: ask the broker. Its log service answers props get, and the config section names the active file.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send log log.props.get body={} timeout=5\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$lp = $result; print($lp.config.log_path)\n"}]], hold: 1.5},
+    {id: "var", say: "Compare the desk's own var directory. It's somewhere else. The session unit now sets the history root itself, from the install prefix and the session number, so a profile can't move it.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(env(\"MIX_VAR\"))\n"}]], hold: 1.5},
+    {id: "modes", say: "Still private. Both directories are readable only by the desk's own account, and so is the file.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$h = dirname($lp.config.log_path)\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([\"stat\", \"-c\", \"%A  %n\", dirname($h), $h, $lp.config.log_path]).stdout)\n"}]], hold: 1.5},
+    {id: "files", say: "Here are the files. The active one, archives named by their U T C day, and one that rotated because it reached sixty-four megabytes.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$files = sort(glob($h .. \"/*.jsonl\"))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv(concat([\"du\", \"-h\", \"--apparent-size\"], $files)).stdout)\n"}]], hold: 2.0},
+    {id: "runtime", say: "The same reply carries the logger's own counters: every Bus event it has seen since it started, and the bytes it has written.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode($lp.runtime))\n"}]], hold: 2.0},
+    {id: "outro", say: "One question to the broker, and a reader always finds the history, wherever the installer put it.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.execute", {id: "tab.close"}]]
+}

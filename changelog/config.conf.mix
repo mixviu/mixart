@@ -1,0 +1,9 @@
+-- The daily media pipeline's real configuration (mixviu services/daily).
+-- Deep-merged over the public media/config.default.conf.mix; set only what
+-- differs. Brief: _doc/2026-11-12-mixviu-daily-media.md; Mark's open
+-- decisions (brief section 18) keep the defaults until he settles them.
+-- Runs fail with FIRST_CUT_MISSING until the first release tag exists
+-- (first_cut_from, default v0.1.0): the pipeline starts after that release.
+{
+  schema: 1
+}

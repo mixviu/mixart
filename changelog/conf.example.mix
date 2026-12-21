@@ -1,0 +1,106 @@
+{
+  -- Private hub checkout, including its scripts, state, journal and media runs.
+  hub_root: "/home/user/.hub",
+  -- MixViu source checkout used for Git history and deck structure.
+  source_root: "/home/user/Projects/mixviu",
+  -- Operator home used for shared paths and the author CLI.
+  operator_home: "/home/user",
+  -- Session login whose files the demo safeguards check.
+  operator_user: "user",
+  -- Alternate demo session home included in the recording safeguards.
+  demo_home: "/home/demo",
+  -- SSH host and gold stage for native rendering, takes and media work.
+  media_host: "media.example.org",
+  -- Primary workstation, nspawn machine name and gold stage.
+  primary_host: "primary.example.org",
+  -- Staging workstation and gold stage.
+  staging_host: "staging.example.org",
+  -- Secondary workstation and gold stage.
+  secondary_host: "secondary.example.org",
+  -- Proxmox SSH host used for container access, VT and load checks.
+  hypervisor_host: "hypervisor.example.org",
+  -- Build worker excluded from shared nightly jobs.
+  skip_worker: "builder.example.org",
+  -- Proxmox container ID of the media workstation.
+  media_ct: "200",
+  -- Proxmox container ID of the primary workstation.
+  primary_ct: "201",
+  -- UID used to run recordings and native renders.
+  session_uid: "1000",
+  -- Group for files staged into the recording session.
+  session_gid: "1000",
+  -- Media session number used for the environment file and unit names.
+  media_session: "4",
+  -- Primary container session number used for the environment file.
+  primary_session: "5",
+  -- Home for the isolated media account and its root-owned script directory.
+  media_home: "/var/lib/changelog-media",
+  -- Non-login user that can read the media credentials.
+  media_user: "media",
+  -- Remote shared episode/ship lock path.
+  media_lock: "/var/tmp/changelog-media.lock",
+  -- Lock token environment variable shared with the hub gold ship tool.
+  lock_token_env: "CHANGELOG_SHIP_LOCK_TOKEN",
+  -- Session tree inspected before a take or upload.
+  eval_root: "/opt/mix/var/demo-eval",
+  -- Gold policy module, relative to hub_root.
+  hub_policy_lib: "_lib/media_gold_policy.mix",
+  -- Ship lock module, relative to hub_root.
+  hub_ship_lock_lib: "_lib/desk_ship_lock.mix",
+  -- Container release module, relative to hub_root.
+  hub_ct_lib: "_lib/ct_release.mix",
+  -- Media waiver file, relative to hub_root.
+  hub_media_waivers: "_etc/media-waivers.conf.mix",
+  -- Catch-up timer used by the fixture checks, relative to hub_root.
+  hub_batch_timer: "_etc/server/systemd-user/mixviu-batch-catchup.timer",
+  -- Repository label for PRs queued for the nightly batch.
+  batch_label: "batch",
+  -- Repository label excluding a PR from the nightly batch.
+  hold_label: "batch-hold",
+  -- Local credential database path.
+  secrets_db: "/home/user/private/local.db",
+  -- Credential database on the isolated media account.
+  media_secrets_db: "/var/lib/changelog-media/private/media.db",
+  -- Database record name for the TTS service account.
+  tts_credential: "example-tts-credential",
+  -- Database record name for the episode channel refresh token.
+  youtube_token: "example-channel-token",
+  -- Database record name for the standalone uploader default refresh token.
+  youtube_default_token: "example-default-token",
+  -- Default database record name for the YouTube OAuth client.
+  youtube_client: "example-youtube-client",
+  -- Mail domain allowed by the demo recording safeguards.
+  cast_email_domain: "example.org",
+  -- Recipient in the private Email tutorial.
+  demo_email: "demo@example.org",
+  -- Account ID in the private Email tutorial.
+  demo_email_account: "acct-example",
+  -- Inbox ID in the private Email tutorial.
+  demo_email_mailbox: "example-inbox",
+  -- Render comparison mail recipient.
+  metrics_to: "reports@example.org",
+  -- Render comparison SMTP relay.
+  metrics_relay: "192.0.2.25",
+  -- Render comparison mail sender.
+  metrics_from: "MixViu media <media@example.org>",
+  -- Measured AV renderer on the media host.
+  av_binary: "/opt/mix/bin/av",
+  -- Expected digest of the pinned AV renderer. Empty selects the installed binary without a digest check.
+  av_sha256: "",
+  -- Baseline checkout for the historical BT.709 real-run comparison.
+  bt709_baseline_pipeline: "/var/tmp/bt709-baseline/pipeline",
+  -- Historical BT.709 retained input tree.
+  bt709_bench: "/var/tmp/media-bench/example",
+  -- Native render destination. Use media_host or local.
+  av_host: "media.example.org",
+  -- Default narration destination. Use media_host or local.
+  tts_host: "local",
+  -- Default upload destination. Use media_host or local.
+  upload_host: "local",
+  -- Credential tree name relative to the operator home.
+  operator_secrets_dir: ".credentials",
+  -- Legacy SSH directory name included in the recording safeguards.
+  ssh_backup_name: ".ssh-backup",
+  -- Remote prefix for root-only scrub archives and staging directories.
+  media_scrub_prefix: "/root/media-scrub-",
+}

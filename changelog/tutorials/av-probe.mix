@@ -1,0 +1,36 @@
+-- Demo: av probe and av decode on a desk (mixviu #275, #284). Reads back the
+-- WebM that av-render left in /var/tmp/av-demo (setup renders it again,
+-- off camera, if it is missing), then removes the directory in cleanup.
+{
+  id: "av-probe",
+  title: "av probe and decode: reading a WebM back",
+  covers: ["services/av", "libraries/media/av1", "libraries/media/webm", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "av"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$d = \"/var/tmp/av-demo\"; run_argv([\"rm\", \"-f\", \"--\", $d .. \"/o.y4m\", $d .. \"/o.wav\"]); if not exists($d .. \"/o.webm\") then run_argv([\"/opt/mix/bin/av\", \"render\", $d .. \"/t.json\", \"--out\", $d .. \"/o.webm\"]) end\n"}],
+          ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}]],
+  steps: [
+    {id: "intro", say: "In the last demo, av rendered an eight-second WebM on this desk. Now let's read it back, again with nothing but av.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$d = \"/var/tmp/av-demo\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([\"ls\", \"-l\", $d]).stdout)\n"}]], hold: 1.2},
+    {id: "probe", say: "av probe reads the container without decoding a single frame: duration, frame and packet counts, and the keyframes.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$p = json_parse(run_argv([\"/opt/mix/bin/av\", \"probe\", $d .. \"/o.webm\"]).stdout)\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({duration: $p.duration, frames: $p.frames, packets: $p.packets, keyframes: $p.keyframes}))\n"}]], hold: 1.6},
+    {id: "tracks", say: "And one line per track: the A V one video with its size and frame rate, and the Opus audio. WebM stores whole milliseconds, so thirty frames a second arrives as gaps of thirty-three and thirty-four. Probe now checks the whole stream for the rate.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({codec: $p.tracks[0].codec, width: $p.tracks[0].width, height: $p.tracks[0].height, fps: $p.tracks[0].fps}))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({codec: $p.tracks[1].codec, channels: $p.tracks[1].channels, sample_rate: $p.tracks[1].sample_rate}))\n"}]], hold: 2.0},
+    {id: "decode", say: "av decode goes the whole way, with the rav one d decoder: every frame out as raw Y four M video, and the sound as a WAV file. Both files publish together, or not at all.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$q = json_parse(run_argv([\"/opt/mix/bin/av\", \"decode\", $d .. \"/o.webm\", \"--y4m\", $d .. \"/o.y4m\", \"--wav\", $d .. \"/o.wav\"]).stdout)\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode($q))\n"}]], hold: 2.0},
+    {id: "sizes", say: "Compare the sizes. A hundred and forty kilobytes of WebM becomes hundreds of megabytes of raw frames. That's why held frames are repeats, not copies.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({webm: stat($d .. \"/o.webm\").size, y4m: stat($d .. \"/o.y4m\").size, wav: stat($d .. \"/o.wav\").size}))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([\"head\", \"-n\", \"1\", $d .. \"/o.y4m\"]).stdout)\n"}]], hold: 2.0},
+    {id: "outro", say: "Render, probe and decode, all on the desk, all MixViu's own code. This is the path that will replace ffmpeg in the daily show.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-rf\", \"--\", \"/var/tmp/av-demo\"])\n"}],
+            ["term", "term.execute", {id: "tab.close"}]]
+}

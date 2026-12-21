@@ -1,0 +1,147 @@
+-- Lab assembly: take dir (actions.jsonl, take.json, narration.json) -> take.mp4
+-- 3840x2160 30 fps H.264 + AAC 48 kHz, narration loudness-normalised (one pass).
+-- stills take: each step's PNG held for its hold_s. record take: video.vfl
+-- (viud's lossless take) decoded by `mixd vfl export` into ffmpeg's stdin,
+-- narration placed at each step's marker time. A record take also carries a
+-- still per step (run.mix); if the .vfl route fails (verify, export or
+-- encode) and every step has its still, the take is assembled from the
+-- stills instead, and the output says so (`fallback`).
+--   mix assemble.mix /abs/take-dir
+-- Memory cap (2026-11-21, TODO-media "Nightly 2026-11-21 OOM"): systemd-oomd
+-- killed the whole nightly unit while one take assembled (unit peak 5.6 GB).
+-- Like build.mix, the assembly re-runs itself in its own user scope, so a
+-- spike costs this take (the kernel kills the scope at the cap, and oomd
+-- picks the scope, not the episode service). MIXVIU_TAKE_MEM sets the cap.
+if env("MIXVIU_MEDIA_SCOPE") == "" then
+  $cap = env("MIXVIU_TAKE_MEM", "8G")
+  $r = run_argv(concat(["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=" .. $cap, "-p", "MemorySwapMax=0",
+    "/opt/mix/bin/mix", script_path()], args()), {env: {MIXVIU_MEDIA_SCOPE: "1"}, stdout: "inherit", stderr: "inherit", timeout: 2 * 3600})
+  -- a scope killed at the cap ends by signal (exit_code nil): report it as 128+signal
+  $rc = $r.exit_code ?? (if $r.signal != nil then 128 + $r.signal else 1 end)
+  if $rc != 0 then eprint("assemble.mix: capped assembly failed, exit " .. to_string($rc) .. (if $r.signal != nil then " (signal " .. to_string($r.signal) .. ": killed, likely at the " .. $cap .. " memory cap)" else "" end)) end
+  exit($rc)
+end
+$dir = args()[0]
+$take = read_json(path_join($dir, "take.json"))
+$steps = read_jsonl(path_join($dir, "actions.jsonl"))
+$narr = read_json(path_join($dir, "narration.json"))
+$out = path_join($dir, "take.mp4")
+$mixd = "/opt/mix/bin/mixd"
+
+-- narration inputs and filters, given the first audio input index and
+-- whether each step starts at its marker (record) or at the running sum of
+-- holds (stills)
+fn audio($first, $at_markers)
+  $argv = []
+  $filters = []
+  $t = 0
+  $alabels = ""
+  $k = 0
+  $n = $first
+  for $s in $steps
+    -- `$s.marker.t_us ?? ...` raises on a null marker (field access on nil
+    -- fails before ?? applies), so test the marker itself
+    $start_ms = if $at_markers then round((if $s.marker != nil then $s.marker.t_us else $s.t_us end) / 1000) else round($t * 1000) end
+    $t = $t + $s.hold_s
+    $w = $narr[$s.step]
+    if $w != nil and $w.seconds > 0 then
+      $argv = concat($argv, ["-i", $w.wav])
+      push($filters, "[" .. to_string($n) .. ":a]adelay=" .. to_string($start_ms) .. ":all=1[a" .. to_string($k) .. "]")
+      $alabels = $alabels .. "[a" .. to_string($k) .. "]"
+      $n = $n + 1
+      $k = $k + 1
+    end
+  end
+  push($filters, $alabels .. "amix=inputs=" .. to_string($k) .. ":normalize=0,loudnorm=I=-14:TP=-1,aresample=48000,aformat=channel_layouts=stereo[aout]")
+  return {argv: $argv, filters: $filters}
+end
+
+-- A still is recorded with the path the desk saw; the take may have been
+-- copied from another desk, so look for it by name in the take dir first.
+fn still_path($s)
+  $local = path_join($dir, basename($s.still))
+  return if is_file($local) then $local else $s.still end
+end
+
+-- Both RGB entry routes scale to limited-range BT.709. Set container tags
+-- and x264 VUI (the legacy render host FFmpeg 9 otherwise omits primaries/transfer in H.264).
+fn tail_args($filters)
+  return ["-filter_complex", join($filters, ";"), "-map", "[vout]", "-map", "[aout]",
+    -- Bounded encoder memory (2026-11-21): defaults scale threads and
+    -- lookahead with cores and peaked at 5.2 GB for one 4K take, which
+    -- tripped systemd-oomd on the legacy render host and killed the nightly episode.
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high", "-r", "30",
+    "-threads", "8", "-x264-params", "rc-lookahead=20:colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv",
+    "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", $out]
+end
+
+fn from_stills()
+  $argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+  $filters = []
+  $vlabels = ""
+  $n = 0
+  for $s in $steps
+    $argv = concat($argv, ["-loop", "1", "-framerate", "30", "-t", to_string($s.hold_s), "-i", still_path($s)])
+    push($filters, "[" .. to_string($n) .. ":v]scale=3840:2160:out_color_matrix=bt709:out_range=tv:force_original_aspect_ratio=decrease,pad=3840:2160:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v" .. to_string($n) .. "]")
+    $vlabels = $vlabels .. "[v" .. to_string($n) .. "]"
+    $n = $n + 1
+  end
+  push($filters, $vlabels .. "concat=n=" .. to_string($n) .. ":v=1:a=0[vout]")
+  $a = audio($n, false)
+  $argv = concat(concat($argv, $a.argv), tail_args(concat($filters, $a.filters)))
+  write_file(path_join($dir, "ffmpeg-argv.json"), json_encode($argv, true))
+  $r = run_argv($argv, {timeout: 1800})
+  if $r.exit_code != 0 then return {ok: false, error: "stills encode: " .. trim($r.stderr)} end
+  return {ok: true}
+end
+
+fn from_vfl()
+  $vfl = path_join($dir, "video.vfl")
+  $verify = run_argv([$mixd, "vfl", "verify", $vfl], {timeout: 300})
+  if $verify.exit_code != 0 then return {ok: false, error: "mixd vfl verify: " .. trim($verify.stdout) .. trim($verify.stderr)} end
+  $man = read_json(path_join($vfl, "manifest.json"))
+  $argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
+    "-video_size", to_string($man.width) .. "x" .. to_string($man.height),
+    "-framerate", to_string($man.fps), "-i", "pipe:0"]
+  $a = audio(1, true)
+  $filters = concat(["[0:v]scale=3840:2160:out_color_matrix=bt709:out_range=tv:force_original_aspect_ratio=decrease,pad=3840:2160:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[vout]"], $a.filters)
+  $argv = concat(concat($argv, $a.argv), tail_args($filters))
+  write_file(path_join($dir, "ffmpeg-argv.json"), json_encode($argv, true))
+  $r = run_pipeline([
+    {argv: [$mixd, "vfl", "export", $vfl, "--format", "bgra"]},
+    {argv: $argv}
+  ], {timeout: 1800})
+  -- ffmpeg's -shortest stops reading when the narration ends; `mixd vfl
+  -- export` then exits 1 on the closed pipe (TODO-media: it should stop
+  -- quietly, like any CLI writing to a closed stdout). Accept exactly that.
+  $st = $r.stages ?? []
+  $epipe = len($st) == 2 and $st[1].exit_code == 0 and $st[0].exit_code == 1 and contains(to_string($st[0].stderr ?? ""), "Broken pipe")
+  if not $r.ok and not $epipe then
+    $errs = join(filter(map($st, fn($x) = trim($x.stderr ?? "")), fn($e) = $e != ""), " | ")
+    return {ok: false, error: "vfl pipeline " .. to_string($r.status) .. ": " .. to_string($r.summary) .. " " .. $errs}
+  end
+  return {ok: true}
+end
+
+$t0 = monotonic()
+$fallback = nil
+if $take.mode == "stills" then
+  $res = from_stills()
+else
+  $res = from_vfl()
+  if not $res.ok then
+    $have = len($steps) > 0 and all($steps, fn($s) = $s.still != nil and is_file(still_path($s)))
+    eprint("RECORD ASSEMBLY FAILED: " .. $res.error)
+    if $have then
+      $fallback = $res.error
+      eprint("falling back to the take's stills")
+      $res = from_stills()
+    end
+  end
+end
+if not $res.ok then
+  eprint($res.error)
+  exit(1)
+end
+$p = run_argv_must(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=width,height,codec_name", "-of", "json", $out])
+print(json_encode({out: $out, assemble_s: monotonic() - $t0, fallback: $fallback, probe: json_parse($p)}))

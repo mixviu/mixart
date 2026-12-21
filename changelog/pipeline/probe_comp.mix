@@ -1,0 +1,1 @@
+exit(if port_exists("comp") and port_exists("notify") then 0 else 1 end)

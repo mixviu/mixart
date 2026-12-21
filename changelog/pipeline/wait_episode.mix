@@ -1,0 +1,28 @@
+-- Wait until tonight's mixviu-daily-episode.service has started and then
+-- finished (or 6 h pass). Prints the unit result and the receipt summary.
+--   mix wait_episode.mix [--date YYYY-MM-DD]
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {date: {arg: true}})
+$unit = "mixviu-daily-episode.service"
+fn prop($unit, $p) = trim(run_argv_must(["systemctl", "--user", "show", "-p", $p, "--value", $unit]))
+$start0 = prop($unit, "ExecMainStartTimestampMonotonic")
+$deadline = monotonic() + 6 * 3600
+$started = false
+while monotonic() < $deadline
+  $active = prop($unit, "ActiveState")
+  $st = prop($unit, "ExecMainStartTimestampMonotonic")
+  if $active == "activating" or $active == "active" or $st != $start0 then $started = true end
+  if $started and $active != "activating" and $active != "active" then break end
+  sleep(60)
+end
+print("unit " + prop($unit, "ActiveState") + " result=" + prop($unit, "Result"))
+$date = $o.opts.date ?? date_format(time() - 6 * 3600, "%Y-%m-%d")
+$r = path_join($config.runs($private), $date .. "/receipt.json")
+if is_file($r) then
+  $j = json_parse(read_file($r))
+  print(json_encode({date: $j.date, ok: $j.ok, reason: $j.reason, seconds: $j.seconds, youtube: $j.youtube, youtube_skipped: $j.youtube_skipped, coverage: $j.coverage}))
+else
+  print("no receipt at " + $r)
+end

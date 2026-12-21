@@ -1,0 +1,195 @@
+-- version: 0.1.0
+$config = require("changelog-config.mix")
+-- The nightly and late-batch runner share the media desk install and rollback.
+$L = require("nightly_lib.mix")
+$private = $config.read()
+$D7 = require(path_join($private.hub_root, $private.hub_policy_lib))
+$CT = require(path_join($private.hub_root, $private.hub_ct_lib))
+
+fn note($run, $g)
+  mkdir($run, {parents: true})
+  $g[$private.media_host .. "_gold"] = $g.media_desk_gold
+  $g[$private.media_host .. "_skipped"] = $g.media_desk_skipped
+  write_atomic(path_join($run, "gold.json"), json_encode($g, true), {durability: "file"})
+end
+
+fn viud_hash()
+  $hv = ssh_exec($private.media_host, ["sha256sum", "/opt/mix/bin/viud"], {timeout: 60})
+  return substr(trim($hv.stdout ?? ""), 0, 64)
+end
+
+fn load($p) = if is_file($p) then json_parse(read_file($p)) else {} end
+
+fn rollback_retry($previous, $used)
+  if $previous.rolled_back != "rolled-back" or $previous.reconcile != nil then return "none" end
+  return if $used then "exhausted" else "retry" end
+end
+
+fn desk_hash($desk)
+  $r = $CT.desk_exec($CT.desk($desk), ["sha256sum", "/opt/mix/bin/viud"], {timeout: 60})
+  return if $r.ok then substr(trim($r.stdout), 0, 64) else "" end
+end
+
+-- Read only the two command forms emitted by ct_release.snapshot.
+fn rollback_argv($desk, $receipt)
+  $cmd = $receipt.rollback ?? ""
+  $snap = $receipt.snapshot ?? ""
+  if not re_match($snap, "^upgrade-[0-9A-Za-z-]+$") then return [] end
+  if $cmd == "pct rollback " .. $desk.vmid .. " " .. $snap then
+    return [["pct", "rollback", $desk.vmid, $snap, "--start", "1"]]
+  end
+  $parts = split($cmd, " && ")
+  if len($parts) != 3 or $parts[0] != "pct stop " .. $desk.vmid or not starts_with($parts[2], "pct start " .. $desk.vmid .. "  (rootfs only:") then return [] end
+  $zfs = split($parts[1], " ")
+  if len($zfs) != 4 or join(slice($zfs, 0, 3), " ") != "zfs rollback -r" or not re_match($zfs[3], "^[a-zA-Z0-9_./:-]+@upgrade-[0-9A-Za-z-]+$") or not ends_with($zfs[3], "@" .. $snap) then return [] end
+  return [["pct", "stop", $desk.vmid], $zfs, ["pct", "start", $desk.vmid]]
+end
+
+fn rollback_desk($name, $failed, $hash)
+  $desk = $CT.desk($name)
+  $cmds = rollback_argv($desk, $failed)
+  if len($cmds) == 0 then return {ok: false, reason: "missing or invalid rollback for " .. $name} end
+  if not re_match($hash, "^[0-9a-f]{64}$") then return {ok: false, reason: "previous viud checksum unavailable"} end
+  for $argv in $cmds
+    $r = ssh_exec($desk.node, $argv, {timeout: 900})
+    if not $r.ok then return {ok: false, reason: join($argv, " ") .. ": " .. trim($r.stderr ?? ""), rc: $r.exit_code} end
+  end
+  sleep(60)
+  $units = $CT.desk_exec($desk, ["systemctl", "is-active", "session@" .. $desk.vt .. ".target", "viud@" .. $desk.vt, "viu-host@" .. $desk.vt], {timeout: 60})
+  if trim($units.stdout ?? "") != "active\nactive\nactive" or desk_hash($name) != $hash then
+    return {ok: false, reason: "rollback ran but session or viud verification failed"}
+  end
+  return {ok: true, reason: "restored previous viud and session"}
+end
+
+fn clear_rollback_uncertainty($hub, $desk, $state, $failed)
+  $p = path_join($hub, "_var/dev/" .. $desk .. ".uncertain")
+  if not is_file($p) then return nil end
+  if not deep_eq(load($p), {receipt: $state, reconcile: $failed.reconcile}) then return nil end
+  $old = ($failed.displaced_dev ?? {}).previous_uncertainty
+  if $old != nil then write_file($p, $old) else remove($p) end
+end
+
+-- Transfer from the ship lock to the episode lock. Release only this
+-- invocation's ship token, including when a rollback restores that lock.
+fn take_media_desk($mix, $hub, $name, $ept, $sht)
+  $d7m = path_join(dirname(script_path()), "media-service.mix")
+  $el = run_argv([$mix, $d7m, "lock", "episode", "--run", $name, "--retries", "0", "--lock-token", $ept], {timeout: 120})
+  if ($el.exit_code ?? 124) == 0 then return 0 end
+  $rs = run_argv([$mix, $d7m, "lock", "release", "ship", "--lock-token", $sht], {timeout: 120})
+  if ($rs.exit_code ?? 124) != 0 then return $el.exit_code ?? 124 end
+  $el = run_argv([$mix, $d7m, "lock", "episode", "--run", $name, "--retries", "0", "--lock-token", $ept], {timeout: 120})
+  return $el.exit_code ?? 124
+end
+
+fn release_episode($mix, $hub, $token)
+  $r = run_argv([$mix, path_join(dirname(script_path()), "media-service.mix"), "lock", "release", "episode", "--lock-token", $token], {timeout: 120})
+  if not $r.ok then eprint("media_desk episode lock release rc " .. to_string($r.exit_code ?? 124) .. ": " .. trim($r.stdout ?? "")) end
+end
+
+fn ship_media_desk($ctx)
+  $mix = $ctx.mix
+  $hub = $ctx.hub
+  $run = $ctx.run
+  $ship = $ctx.ship
+  $state = $ctx.state
+  $log = $ctx.log
+  $g = $ctx.g
+  $h0 = $ctx.h0
+  $flag7 = $ctx.flag7
+  $ycfg = $ctx.ycfg
+  $ept = $ctx.ept
+  $sht = $ctx.sht
+  $nightly = $ctx.nightly
+  $g.phase = $private.media_host .. "-installing"
+  $g.phase_at = date_format(time(), "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+  $before = load($state)[$private.media_host]
+  note($run, $g)
+  -- Keep the ordinary nightly's refusal after 04:00 in gold_ship. Only
+  -- catch-up uses the normal daytime ship.
+  $r2 = run_argv(concat($ship, [$private.media_host, "--worker", "any"], if $nightly then ["--nightly"] else [] end), {timeout: 3600, max_output: 4000000, env: merge($config.lock_env($private, $sht), {MIXVIU_CBC_ANY_SKIP: $private.skip_worker})})
+  append_file($log, "\n==== media_desk\n" .. ($r2.stdout ?? "") .. "\n" .. ($r2.stderr ?? ""))
+  $d7 = load($state)[$private.media_host]
+  $g.media_desk_rc = $r2.exit_code ?? 124
+  if not $r2.ok and deep_eq($before, $d7) then
+    $release = run_argv([$mix, path_join(dirname(script_path()), "media-service.mix"), "lock", "release", "ship", "--lock-token", $sht], {timeout: 120})
+    if not $release.ok then append_file($log, "media_desk ship lock release: " .. trim(($release.stdout ?? "") .. " " .. ($release.stderr ?? "")) .. "\n") end
+    $g.phase = "done"
+    $g.result = "failed"
+    $g.reason = "media_desk stage stopped before writing an install receipt (rc " .. to_string($g.media_desk_rc) .. "); see " .. $log
+    return {gold: $g, holds_episode: false}
+  end
+  -- Hold media desk from here to the episode (Astra, 2026-11-30): the episode
+  -- lock blocks every ship, so nothing installs under the preflight, a
+  -- rollback or the takes. episode.mix re-enters it for the same run.
+  $g.episode_lock_rc = take_media_desk($mix, $hub, basename($run), $ept, $sht)
+  $holds_ep = $g.episode_lock_rc == 0
+  -- Without the lock, media desk may be another holder's: no preflight and
+  -- never a rollback under it (Astra round 2).
+  $pf = if not $holds_ep or ($d7 ?? {}).reconcile != nil then {exit_code: -1} else run_argv([$mix, path_join(dirname(script_path()), "media-service.mix"), "preflight", "--token", $private.youtube_token, "--channel", $ycfg.channel_id ?? $ycfg.channel ?? "Net Serva"], {timeout: 600}) end
+  -- channel_id first, as episode.mix does (2026-12-15): since uploads moved to
+  -- @mixviu (2026-12-05) the config has only channel_id, and the "Net Serva"
+  -- fallback failed the preflight and rolled back every media desk gold.
+  $g.preflight_rc = $pf.exit_code ?? 124
+  -- Keep what the preflight said, so a rollback names the failing check
+  -- (2026-12-15: two rollbacks with "preflight rc 1" and no detail).
+  if $g.preflight_rc != -1 then
+    $g.preflight_out = substr(trim($pf.stdout ?? ""), 0, 2000)
+    $g.preflight_err = substr(trim($pf.stderr ?? ""), 0, 1000)
+  end
+  -- media desk waivers (Fable 2026-12-15): unreadable means none, so an
+  -- INCOMPLETE check rolls back (fail closed).
+  $waivers = nil
+  try
+    $waivers = load_data(path_join($hub, $private.hub_media_waivers))[$private.media_host .. "_waivers"] ?? nil
+  catch $we
+    $g.waivers_error = substr(to_string($we), 0, 300)
+  end
+  $today = substr(now_iso(), 0, 10)
+  $out = if $holds_ep then $L.media_desk_outcome($d7, $g.preflight_rc, $waivers, $today) else "lock-lost" end
+  if $out == "lock-lost" then
+    $g.result = "lock-lost"
+    $g.reason = "media_desk lock not held after the media_desk stage (rc " .. to_string($g.episode_lock_rc) .. ", stage rc " .. to_string($g.media_desk_rc) .. "): another holder has media_desk; no preflight, no rollback; check media_desk by hand"
+  -- The nightly always stops on reconcile. Catch-up may roll back only
+  -- when gold_ship reached a recorded, failed post-install check.
+  elif $out == "reconcile" and ($nightly or $d7.step != "post-install checks" or ($d7.check_rc ?? -1) == -1) then
+    $g.result = "failed"
+    $g.reason = "media_desk engines, files and units are unknown after " .. ($d7.step ?? "installer") .. ". Reconcile with: " .. $d7.reconcile
+  elif $out == "ok" then
+    $g.result = "shipped"
+  elif $out == "ok-incomplete" then
+    -- Shipped with waived NOT RUN rows: never a PASS; the receipt keeps
+    -- check_rc 2 and the 9am report names the waived items each day.
+    $g.result = "shipped"
+    $g.media_desk_incomplete = {check: "INCOMPLETE", waived: $d7.not_run, waivers: $private.hub_media_waivers}
+  elif $out == "untouched" then
+    $tail = split(trim(($r2.stdout ?? "") .. "\n" .. ($r2.stderr ?? "")), "\n")
+    $g.result = "failed"
+    $g.reason = "media_desk stage stopped before any change: " .. join(slice($tail, max(0, len($tail) - 4), len($tail)), " | ")
+  elif ($d7 ?? {}).rollback == nil then
+    $g.result = "rollback-failed"
+    $g.reason = "media_desk changed but its receipt has no rollback (snapshot unknown): check media_desk by hand"
+  else
+    $g.rollback = rollback_desk($private.media_host, $d7, $h0)
+    $back = $g.rollback.ok
+    $g.result = if $back then "rolled-back" else "rollback-failed" end
+    -- The snapshot brought back gold_ship's ship lock and lost ours.
+    $g.episode_lock_rc_after_rollback = take_media_desk($mix, $hub, basename($run), $ept, $sht)
+    $holds_ep = $g.episode_lock_rc_after_rollback == 0
+    if $back and not $holds_ep then $g.result = "rolled-back-unlocked" end
+    -- The cut's receipt must not claim media desk any more (Astra, 2026-11-30).
+    $st = load($state)
+    $st[$private.media_host] = merge($d7 ?? {}, {time: date_format(time(), "%Y-%m-%dT%H:%M:%SZ", {utc: true}), check_ok: false, rolled_back: $g.result})
+    if $back and $st[$private.media_host].displaced_dev != nil then
+      $st[$private.media_host].displaced_dev.flag_restored = $D7.restore_flag($flag7, $st[$private.media_host].displaced_dev)
+    end
+    if $back then
+      clear_rollback_uncertainty($hub, $private.media_host, $state, $d7)
+      $st[$private.media_host].reconcile = nil
+    end
+    write_file($state, json_encode($st, true))
+    $g.reason = "media_desk check rc " .. to_string(($d7 ?? {}).check_rc ?? "?") .. (if ($d7 ?? {}).not_run != nil then " (NOT RUN " .. join($d7.not_run, ", ") .. ")" else "" end) .. ", preflight rc " .. to_string($g.preflight_rc) .. "; rollback: " .. $g.rollback.reason
+  end
+  $g.phase = "done"
+  return {gold: $g, holds_episode: $holds_ep}
+end

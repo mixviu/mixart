@@ -1,0 +1,50 @@
+-- Evidence only. Compare per-scene intermediates before the unchanged joins.
+-- mix compare-deck.mix TRIAL_ROOT [scene,scene,...]
+$root = args()[0]
+$only = if len(args()) > 1 then split(args()[1], ",") else nil end
+$native = path_join($root, "native")
+$chrome = path_join($root, "chrome")
+$rows = []
+$stats = []
+$evidence = path_join($root, "comparison")
+$previous = if $only != nil then read_json(path_join($evidence, "ssim.json")) else [] end
+$font = trim(run_argv_must(["fc-match", "-f", "%{file}", "sans"]))
+run_argv_must(["mkdir", "-p", $evidence])
+-- Compare every native part that was built (a night may build any subset,
+-- e.g. 0, 1, 2, 5 and 7 on 2026-11-22), not a fixed list.
+$parts = sort(map(glob(path_join($native, "native-*/job.json")), fn($f) = to_number(re_replace(basename(dirname($f)), "^native-", ""))))
+if len($parts) == 0 then raise("COMPARE", "no native-N/job.json under " .. $native) end
+for $p in $parts
+  $job = read_json(path_join($native, "native-" .. to_string($p) .. "/job.json"))
+  for $sc in $job.scenes
+    if $only != nil and not contains($only, $sc.s) then
+      push($stats, filter($previous, fn($s) = $s.scene == $sc.s)[0])
+      for $sample in ["entrance", "last-build"]
+        push($rows, path_join($evidence, $sc.s .. "-" .. $sample .. ".png"))
+      end
+      continue
+    end
+    $left = path_join($chrome, "parts/scene-" .. $sc.s .. ".mkv")
+    $right = path_join($native, "parts/scene-" .. $sc.s .. ".mkv")
+    $log = path_join($evidence, $sc.s .. "-ssim.log")
+    $r = run_argv(["ffmpeg", "-hide_banner", "-nostats", "-i", $left, "-i", $right, "-filter_complex_threads", "2", "-lavfi", "[0:v]setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];[a][b]ssim=stats_file=" .. $log .. ":shortest=1", "-an", "-f", "null", "-"], {timeout: 1800})
+    if $r.exit_code != 0 then raise("SSIM", $r.stderr) end
+    write_file(path_join($evidence, $sc.s .. "-ssim-summary.txt"), $r.stderr)
+    $values = map(re_find(read_file($log), "All:([0-9.]+)"), fn($m) = to_number($m.groups[0]))
+    push($stats, {scene: $sc.s, frames: len($values), expected_frames: round($sc.seconds * 30), mean: sum($values) / len($values), min: min($values), max: max($values), per_frame: $log})
+    for $sample in [{name: "entrance", t: 1.1}, {name: "last-build", t: $sc.seconds - 0.2}]
+      $pngs = []
+      for $v in [{name: "chrome", path: $left}, {name: "native", path: $right}]
+        $png = path_join($evidence, $sc.s .. "-" .. $sample.name .. "-" .. $v.name .. ".png")
+        run_argv_must(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", to_string($sample.t), "-i", $v.path, "-frames:v", "1", "-vf", "scale=960:540", $png], {timeout: 60})
+        push($pngs, $png)
+      end
+      $row = path_join($evidence, $sc.s .. "-" .. $sample.name .. ".png")
+      run_argv_must(concat(["magick"], concat($pngs, ["+append", "-background", "#111827", "-fill", "white", "-font", $font, "-gravity", "south", "-splice", "0x36", "-annotate", "+0+8", $sc.s .. " / " .. $sample.name .. " / t=" .. to_string($sample.t) .. "s / Chrome left, native right", $row])))
+      push($rows, $row)
+    end
+  end
+end
+write_file(path_join($evidence, "ssim.json"), json_encode($stats, true))
+run_argv_must(concat(["magick"], concat($rows, ["-append", path_join($root, "contact-sheet.jpg")])) , {timeout: 120})
+print(json_encode($stats, true))

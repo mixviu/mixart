@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Episode deck skeleton. Copy to media/runs/<date>/deck.html, keep the
+     brand and topic scenes, replace the example scenes. Layout is
+     1600x900 CSS px; build.mix renders each step at 2.4x (3840x2160).
+     deck.css/deck.js are copied next to this file by build.mix.
+     Component catalogue and rules: media/templates/README.md -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MixViu episode</title>
+<link rel="stylesheet" href="deck.css">
+</head>
+<body>
+
+<!-- brand intro: always first, ~4 s, one short narration line -->
+<section id="brand" class="norail">
+  <div class="brand-card">
+    <div class="wordmark">Mix<span>Viu</span></div>
+    <div class="tagline">an agent-first desktop, built in Mix</div>
+    <div class="brand-bar"></div>
+    <div class="brand-date">DAILY · FRIDAY 13 NOVEMBER 2026</div>
+  </div>
+</section>
+
+<!-- topic intro: one before each part (changelog, demo, tutorial) -->
+<section id="topic-changelog" class="norail">
+  <div class="topic-card">
+    <div class="topic-no">PART 1</div>
+    <div class="topic-title">Changelog</div>
+    <div class="topic-sub">Twelve merges to main in the last 24 hours</div>
+  </div>
+</section>
+
+<!-- changelog overview: groups, stats, found-by-take highlight at step 2 -->
+<section id="intro">
+  <div class="kicker">MixViu · daily changelog</div>
+  <h1 style="font-size:96px;margin-top:24px">Twelve merges to main<small>Friday 13 November 2026 · mixviu/mixviu</small></h1>
+  <div class="groups" data-b="1">
+    <div class="card"><h3>Compositor</h3><div class="chips"><span class="chip" data-f>#99<em>offscreen desks</em></span></div></div>
+    <div class="card"><h3>Apps</h3><div class="chips"><span class="chip">#98<em>light mode</em></span></div></div>
+    <div class="card"><h3>Build &amp; test</h3><div class="chips"><span class="chip">#96<em>flaky retry</em></span></div></div>
+  </div>
+</section>
+
+<!-- one scene per change (or per closely related pair): kicker + headline, then
+     before (step 0) -> cause/diagram (step 1) -> fix (step 2). See README. -->
+<section id="s99">
+  <div class="kicker"><span class="pr">#99</span>Compositor · viud</div>
+  <h1>Desks render even when you're not looking</h1>
+  <div class="card before" data-b="0" data-until="0"><h3>Before</h3><div class="big">…</div></div>
+  <div class="card after" data-b="1"><h3>After</h3><div class="big">…</div></div>
+</section>
+
+<section id="outro">
+  <div class="kicker">What's next</div>
+  <h1>In gold, and in the queue</h1>
+</section>
+
+<div class="rail" id="rail"></div>
+<script>
+window.DECK = {
+  brand: "MIXVIU · CHANGELOG · 13 NOV 2026",
+  rail: [{key: "s96", label: "#96"}, {key: "s98", label: "#98"}, {key: "s99", label: "#99"}],
+  covers: {s99: ["s99"]},
+  seq: ["brand", "topic-changelog", "intro", "s99", "outro"]
+};
+</script>
+<script src="deck.js"></script>
+</body>
+</html>

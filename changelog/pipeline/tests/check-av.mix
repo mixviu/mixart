@@ -1,0 +1,107 @@
+-- Small deterministic planner tests. No encoder, recorder, network or desks.
+$lib = require("../av-plan.mix")
+$dir = "/var/tmp/check-av-" .. to_string(round(time()*1000000))
+mkdir($dir,{parents:true})
+fn check($ok,$why)
+  if not $ok then raise("TEST",$why) end
+end
+fn json_file($p,$v) = write_file($p,json_encode($v))
+try
+  -- Two PCM16 samples at 48 kHz: pad by two frames, trim after one.
+  $fmt = buffer([1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0])
+  $body = buffer(["WAVEfmt ",$lib.le32(16),$fmt,"data",$lib.le32(4),1,2,3,4])
+  write_file($dir .. "/voice.wav",buffer(["RIFF",$lib.le32(len($body)),$body]))
+  $lib.padded_wav($dir .. "/voice.wav",$dir .. "/padded.wav",2/48000,3/48000)
+  $b = read_file_bytes($dir .. "/padded.wav")
+  check(deep_eq(slice($b,44),freeze(buffer([0,0,0,0,1,2]))),"PCM trim/padding moved samples")
+  check($lib.u32($b,4)==42 and $lib.u32($b,40)==6,"RIFF sizes")
+  -- Synthetic take has marker times deliberately unlike action wall times
+  -- and hold sums. A null marker takes the documented t_us fallback.
+  write_file($dir .. "/actions.jsonl",join(map([
+    {step:"first",t_us:9000000,marker:{t_us:1234567},hold_s:4},
+    {step:"silent",t_us:9500000,marker:{t_us:2345678},hold_s:1},
+    {step:"last",t_us:3456789,marker:nil,hold_s:3}
+  ],fn($x)=json_encode($x)),"\n") .. "\n")
+  json_file($dir .. "/narration.json",{first:{wav:"/old/voice.wav",seconds:2},silent:{wav:"/old/missing.wav",seconds:0},last:{wav:"/old/voice.wav",seconds:1}})
+  $a = $lib.take_audio($dir,true)
+  check(deep_eq(map($a.voices,fn($v)=$v.at),[1.235,3.457]),"marker placement / ms rounding / nil fallback")
+  check(all($a.voices,fn($v)=$v.path==$dir .. "/voice.wav"),"relocated take WAVs")
+  $still = $lib.take_audio($dir,false)
+  check(deep_eq(map($still.voices,fn($v)=$v.at),[0,5]),"stills use hold sum")
+  check($still.seconds==8,"hold duration")
+  -- Unit-double only: true stands in for mixd verify; the CBC held-run
+  -- proof exercises real VFL verification and render admission separately.
+  mkdir($dir .. "/video.vfl")
+  json_file($dir .. "/video.vfl/manifest.json",{fps:30})
+  json_file($dir .. "/take.json",{ok:true,record_final:{duration_us:8000000}})
+  write_file($dir .. "/episode.mix",data_encode([{kind:"clip",title:"Synthetic tutorial",take:$dir}]))
+  $clip = $lib.plan_run($dir,$dir .. "/clip-av","/usr/bin/true",16)
+  check($clip.timeline.duration_s==8 and len($clip.timeline.video.segments)==1,"clip duration")
+  check($clip.timeline.video.segments[0].at_s==0 and $clip.timeline.video.segments[0].from_slot==0 and $clip.timeline.video.segments[0].to_slot==240,"content starts at zero, unshifted")
+  check($clip.timeline.video.fade_in_s==0.6 and $clip.timeline.video.fade_out_s==1,"programme fades are the executor envelope")
+  check(deep_eq($clip.timeline.video.crossfades,[]),"no synthetic programme crossfades or black segments")
+  check($clip.programme_fades.mode=="executor","receipt names the executor fade mode")
+  check(all($clip.timeline.audio.sources,fn($s)=$s.at_s==0 and $s.fade_in_s==0 and $s.fade_out_s==0),"programme fades do not change audio")
+  check($clip.programme_fades.content_to_audio_offset_change_s==0 and not $clip.missing_endpoint_fades,"receipt records preserved sync")
+  $many_cores = $lib.plan_run($dir,$dir .. "/many-core-av","/usr/bin/true",32)
+  check($many_cores.timeline.encode.chunks==2 and $many_cores.encode_policy.requested_chunks==4,"4K VFL concurrency fits executor memory budget on larger hosts")
+  check(deep_eq($clip.chapters,[{t:0,s:"Synthetic tutorial"}]),"clip chapter")
+  $padded = read_file_bytes($dir .. "/clip-av/voice-0.wav")
+  check(deep_eq(slice($padded,44+round(1.235*48000)*2,48+round(1.235*48000)*2),freeze(buffer([1,2,3,4]))),"clip source placed at marker")
+  $padded = read_file_bytes($dir .. "/clip-av/voice-1.wav")
+  check(deep_eq(slice($padded,44+round(3.457*48000)*2,48+round(3.457*48000)*2),freeze(buffer([1,2,3,4]))),"clip null marker placed at t_us")
+  $steps = read_jsonl($dir .. "/actions.jsonl")
+  write_file($dir .. "/step.png","unit placeholder; decoding belongs to the executor")
+  for $i in range(0,len($steps)-1)
+    $steps[$i].still = "/old/step.png"
+  end
+  write_file($dir .. "/actions.jsonl",join(map($steps,fn($s)=json_encode($s)),"\n") .. "\n")
+  $stills = $lib.plan_run($dir,$dir .. "/still-av","/usr/bin/false",16)
+  $content = $stills.timeline.video.segments
+  check(deep_eq(map($content,fn($s)=$s.at_s),[0,4,5]),"still fallback holds")
+  check(deep_eq(map($content,fn($s)=$s.duration_s),[4,1,3]),"still fallback lengths")
+  check($stills.timeline.duration_s==8,"still fallback duration unchanged")
+  check($stills.timeline.encode.chunks==1 and $stills.encode_policy.requested_chunks==2 and $stills.encode_policy.stills_memory_cap,"4K PNG concurrency fits executor memory budget")
+  check(is_file($dir .. "/still-av/part-0-step-0.png"),"still relocated and staged")
+  remove($dir .. "/step.png")
+  $refused = false
+  try
+    $lib.plan_run($dir,$dir .. "/missing-refuse","/usr/bin/false",16)
+  catch $m
+    $refused = contains($m,"Synthetic tutorial") and contains($m,"neither verified")
+  end
+  check($refused,"missing VFL and stills refusal names part")
+  write_file($dir .. "/episode.mix",data_encode([{kind:"deck",title:"Chrome sample",native:false}]))
+  $refused = false
+  try
+    $lib.plan_run($dir,$dir .. "/av","missing",8)
+  catch $m
+    $refused = contains($m,"Chrome sample") and contains($m,"refused")
+  end
+  check($refused,"Chrome deck refusal names part")
+  $probe = {tracks:[{codec:"V_AV1",width:3840,height:2160,fps:30.303},{codec:"A_OPUS",sample_rate:48000,channels:2}],frames:120,duration:4}
+  $lib.verify_probe($probe,4)
+  $refused = false
+  try
+    $probe.frames = 119
+    $lib.verify_probe($probe,4)
+  catch $m
+    $refused = true
+  end
+  check($refused,"wrong frame count refused")
+  -- The executor envelope (av #286) allows cuts inside the programme fades.
+  $early = $lib.programme_video([{still:"a.png",at_s:0,duration_s:0.5},{still:"b.png",at_s:0.5,duration_s:7.5}],[],8)
+  check(len($early.segments)==2 and $early.fade_in_s==0.6,"a cut inside the programme fade-in is accepted")
+  $late = $lib.programme_video([{still:"a.png",at_s:0,duration_s:7.5},{still:"b.png",at_s:7.5,duration_s:0.5}],[],8)
+  check(len($late.segments)==2 and $late.fade_out_s==1,"content starting inside the programme fade-out is accepted")
+  $refused = false
+  try
+    $lib.programme_video([{still:"a.png",at_s:0,duration_s:4},{still:"b.png",at_s:3.4,duration_s:0.5},{still:"c.png",at_s:3.9,duration_s:4.1}],[{at_s:3.4,duration_s:0.6}],8)
+  catch $m
+    $refused = contains($m,"content cut inside crossfade")
+  end
+  check($refused,"short first hold in an incoming clip refuses third crossfade segment")
+  print("PASS: programme fades/sync/audio invariance, automatic still fallback, memory admission, marker/hold placement, PCM padding and named refusals")
+finally
+  remove_dir($dir)
+end

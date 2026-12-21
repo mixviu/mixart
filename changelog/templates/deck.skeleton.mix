@@ -1,0 +1,148 @@
+-- Copy into RUN/deck.mix; edit the story, then run mix RUN/deck.mix.
+-- Set MIXVIU_SOURCE to a checkout containing apps/deck and apps/gallery.
+$source=env("MIXVIU_SOURCE",path_join(env("HOME"),"Projects/mixviu"))
+$d=require(path_join($source,"apps/gallery/deck.mix"))
+$slides=[]
+$prs=[101,102]
+$series="MIXVIU DAILY · DATE"
+fn text($s,$size=26,$role="text")
+  return merge($d.deck_text($s,"caption",$role),{size:$size,wrap:true})
+end
+fn panel($title,$body,$tone="text")
+  return box($title,[text($body)],$tone)
+end
+fn box($title,$items,$tone="text")
+  $node=$d.card(upper($title),$items,$tone)
+  $node.padding_left=20;$node.padding_right=20;$node.padding_top=16;$node.padding_bottom=16;$node.gap=10
+  $node.children[0].size=20
+  return $node
+end
+fn at($node,$beat)
+  return merge($node,{_beat:$beat})
+end
+fn columns($left,$right)
+  -- Fixed grid cells set a maximum width; grow rows can expand to code/flow
+  -- intrinsic widths and push the right card outside the logical canvas.
+  return {widget:"grid",columns:2,column_gap:28,row_gap:0,identity:"deck-evidence-columns",children:[merge($d.column($left,16),{height:520}),merge($d.column($right,16),{height:520})]}
+end
+fn metric($value,$caption,$role="ok")
+  $node=$d.deck_stat($value,$caption,$role,false)
+  $node.children[0].size=58;$node.children[0].bold=true
+  $node.children[1].size=20
+  return $node
+end
+fn flow($nodes)
+  $node=$d.flow($nodes);$node.gap=10
+  for $i=0 to len($node.children)-1
+    $child=$node.children[$i]
+    if $i%2==0 then
+      $child.padding_left=12;$child.padding_right=12;$child.padding_top=12;$child.padding_bottom=12
+      $child.children[0].size=18;$child.children[1].size=22
+    else $child.children[0].size=30 end
+    $node.children[$i]=$child
+  end
+  return merge($node,{fill:true})
+end
+fn tokens($line)
+  $runs=[];$pos=0
+  for $m in re_find($line,"\"[^\"]*\"|\\b(let|fn|return|if|else|true|false|null)\\b|\\b[0-9]+(?:\\.[0-9]+)?\\b|[A-Za-z_][A-Za-z_0-9]*\\(")
+    if $m.start>$pos then push($runs,{text:substr($line,$pos,$m.start-$pos),role:"text"}) end
+    $role=if starts_with($m.match,"\"") then "string" elif ends_with($m.match,"(") then "function" elif contains(["let","fn","return","if","else"],$m.match) then "keyword" else "value" end
+    push($runs,{text:$m.match,role:$role});$pos=$m.end
+  end
+  if $pos<len($line) then push($runs,{text:substr($line,$pos),role:"text"}) end
+  return $runs
+end
+fn excerpt($path,$source)
+  -- Pass a string for lexical colours, or lists of explicit inline runs
+  -- (including highlight:true) for ambiguous tokens / selected evidence.
+  $lines=if type($source)=="list" then $source else map(split($source,"\n"),fn($line)=tokens($line)) end
+  $node=$d.code($lines);$node.padding_left=16;$node.padding_right=16;$node.padding_top=12;$node.padding_bottom=12
+  for $i=0 to len($node.children)-1 $node.children[$i].size=19;$node.children[$i].wrap=true end
+  return $d.column([$node,text($path,18,"mut")],8)
+end
+fn terminal($title,$lines)
+  $node=$d.terminal($title,map($lines,fn($line)=tokens($line)))
+  for $i=1 to len($node.children)-1 $node.children[$i].size=19 end
+  return $node
+end
+fn entry($node,$b,$anim="up")
+  return {node:$node,b:$b,anim:$anim}
+end
+fn rail_row($batch,$numbers,$series)
+  $rail=$d.chapter_rail($batch,"",$series)
+  for $j=0 to len($batch)-1
+    if contains(map($numbers,fn($n)="#"..to_string($n)),$batch[$j]) then
+      $selected=$d.chapter_rail([$batch[$j]],$batch[$j],"")
+      $rail.children[0].children[$j]=$selected.children[0].children[0]
+    end
+  end
+  return $rail
+end
+fn add_slide($id,$title,$numbers,$steps,$items,$with_rail=true,$area="DAILY CHANGELOG")
+  $chips=map($numbers,fn($n)={text:"#"..to_string($n),role:"acc"})
+  $kicker=$d.kicker($area,$chips)
+  -- Match HTML order: PR chips, then the area label.
+  $kicker.children=concat(slice($kicker.children,1),[$kicker.children[0]])
+  $headline_size=if starts_with($id,"s") then 54 else 66 end
+  $children=if $with_rail then [$kicker,merge(text($title,$headline_size),{bold:true})] else [] end
+  for $item in $items push($children,$item.node) end
+  $body=merge($d.column($children,16),{height:690,fill:true})
+  $nodes=$d.flatten($body,"body")
+  $roots=["body"]
+  if $with_rail then
+    -- Split long rails explicitly: chapter_rail is a single row, not CSS wrap.
+    $rows=[];$batch=[]
+    for $n in $prs
+      push($batch,"#"..to_string($n))
+      if len($batch)==9 then
+        push($rows,rail_row($batch,$numbers,""));$batch=[]
+      end
+    end
+    if len($batch)>0 then push($rows,rail_row($batch,$numbers,$series)) end
+    $nodes=merge($nodes,$d.flatten($d.column($rows,6),"rail"))
+    push($roots,"rail")
+  end
+  $nodes.root={widget:"column",children:$roots,gap:12,min_width:1600,height:900,padding_left:70,padding_right:70,padding_top:48,background:"#0d1117"}
+  for $key in keys($nodes)
+    if $nodes[$key].widget=="text" and $nodes[$key].mono!=true then $nodes[$key].wrap=true end
+  end
+  $build=if $with_rail then {"body.0":{b:0,anim:"left"},"body.1":{b:0,anim:"left",delay:0.15}} else {} end
+  $i=if $with_rail then 2 else 0 end
+  for $item in $items
+    $build["body."..to_string($i)]={b:$item.b,anim:$item.anim}
+    $i=$i+1
+  end
+  -- Author-only beat tags work inside rows/cards; strip before strict JSON.
+  for $key in keys($nodes)
+    if $nodes[$key]._beat!=nil then
+      $build[$key]={b:$nodes[$key]._beat,anim:"up"}
+      $clean={}
+      for $field in keys($nodes[$key]) if $field!="_beat" then $clean[$field]=$nodes[$key][$field] end end
+      $nodes[$key]=$clean
+    end
+  end
+  push($slides,{id:$id,kind:if $id=="sting" then "sting" else "slide" end,steps:$steps,scene:$nodes,build:$build})
+end
+-- brand() currently draws wordmark/tagline/date only: cyclops is a filed
+-- widget/image gap. Never silently substitute an unrelated icon.
+add_slide("sting","MixViu daily",[],1,[entry($d.brand("MixViu","Daily changelog","DATE"),0,"fade")],false)
+add_slide("topic-changelog","Part one",[],1,[entry($d.topic("01","Changelog","Every merge, every day"),0)],false)
+$overview=$d.row([box("Toolkit",[$d.chip("#101","widget change","acc")]),box("Mix",[$d.chip("#102","backup change","acc")])],24)
+add_slide("intro","Every merge in the window",[],3,[entry($overview,1),entry($d.row([metric("206","files changed","text"),metric("+16108","lines added"),metric("−778","lines removed","bad"),metric("10","in gold","acc")],60),2)])
+add_slide("scode","Back up a live database",[102],3,[entry(columns([
+  at(panel("Before","Copying the WAL database file loses recent commits","bad"),0),
+  at(excerpt("libraries/mix/src/sqlbackup.rs · API excerpt","sqlbackup(src, dst, {overwrite: false})"),1)
+],[at(box("After",[metric("28","pages copied"),text("Private staging, integrity check, atomic publish")],"ok"),2)]),0)],true,"MIX · BUILTINS")
+add_slide("sflow","Warm up before starting the clock",[101],3,[entry(columns([
+  at(box("Before",[flow([{label:"start",text:"clock"},{label:"cold GPU",text:"late frame",role:"bad"}])],"bad"),0),
+  at(box("Cause / fix",[flow([{label:"warm-up",text:"discard"},{label:"frame 0",text:"clock starts",role:"ok"}])]),1)
+],[at(box("Measured result",[metric("22.3 ms","native 4K warm-up"),text("Quote source and workload with each measurement")],"ok"),2)]),0)],true,"COMPOSITOR · RECORDER")
+add_slide("sstat","Show the measured result",[101],3,[entry(columns([
+  at(terminal("Before · illustrative log",["refused frame: peer B","refused frame: peer B"]),0),
+  at(flow([{label:"first refusal",text:"log"},{label:"next 60 s",text:"coalesce"}]),1)
+],[at(box("Result",[metric("0.855","SSIM · historical specimen"),$d.row([metric("1,028","before µs","bad"),text("→",40,"mut"),metric("256","after µs")],12)],"ok"),2)]),0)],true,"BUS · MEASUREMENTS")
+add_slide("topic-demo","Part two",[],1,[entry($d.topic("02","Live demos","Takes carry their own narration"),0)],false)
+add_slide("topic-tutorial","Part three",[],1,[entry($d.topic("03","Tutorial","Why this is useful today"),0)],false)
+add_slide("closing","See you tomorrow",[],1,[entry($d.brand("MixViu","Every merge, every day","github.com/mixviu/mixviu"),0)],false)
+write_file(path_join(dirname(script_path()),"deck.json"),json_encode({schema:"deck.v1",slides:$slides},true))

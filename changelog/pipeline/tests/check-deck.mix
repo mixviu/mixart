@@ -1,0 +1,71 @@
+-- Regression checks using a copied episode; no rendering or external writes.
+-- mix check-deck.mix EPISODE MIXVIU_SOURCE OUT
+$input=args()[0];$source=args()[1];$out=args()[2]
+$pipeline=dirname(dirname(script_path()))
+if is_dir($out) then raise("TEST_OUT","use a fresh output directory") end
+mkdir($out,{parents:true})
+run_argv_must(["rsync","-a","--include=assets/***","--include=deck.*","--include=episode.mix","--exclude=*",$input.."/",$out.."/"])
+fn invoke_stage($name,$audit=false)
+  return run_argv(["mix",path_join($pipeline,$name),$out,$source,if $audit then "audit" else "generate" end],{timeout:120})
+end
+$old=if is_file($out.."/deck.json") then read_file($out.."/deck.json") else nil end
+$r=invoke_stage("deck-structure.mix")
+if $r.exit_code!=0 then raise("GENERATE",$r.stderr) end
+$good=read_file($out.."/deck.json")
+$r=invoke_stage("deck-structure.mix")
+if $r.exit_code!=0 or read_file($out.."/deck.json")!=$good then raise("IDEMPOTENCE",$r.stderr) end
+$results=[]
+for $mutation in ["old-envelope","card-radius","grid-columns","header","rail","footer","body-text"]
+  $doc=json_parse($good);$changed=false
+  if $mutation=="old-envelope" and $old!=nil then
+    write_file($out.."/deck.json",$old);$changed=true
+  else
+    for $i=0 to len($doc.slides)-1
+      $scene=$doc.slides[$i].scene
+      for $key in keys($scene)
+        $node=$scene[$key]
+        if $changed then continue end
+        if $mutation=="card-radius" and $node.radius==18 then $scene[$key].radius=17;$changed=true
+        elif $mutation=="grid-columns" and $node.widget=="grid" then $scene[$key].columns=1;$changed=true
+        elif $mutation=="header" and $node.widget=="text" and $node.letter_spacing==1.04 then $scene[$key].text="missing header";$changed=true
+        elif $mutation=="rail" and $node.justify=="between" then $scene[$key].children=[];$changed=true
+        elif $mutation=="footer" and $node.letter_spacing==0.96 then $scene[$key].text="missing footer";$changed=true
+        elif $mutation=="body-text" and $node.spans!=nil and $node.size==18 then $scene[$key].spans=[{text:"condensed"}];$changed=true end
+      end
+      $doc.slides[$i].scene=$scene
+    end
+    write_file($out.."/deck.json",json_encode($doc,true))
+  end
+  if not $changed then raise("MUTATION","no target for "..$mutation) end
+  $r=invoke_stage("deck-structure.mix",true)
+  if $r.exit_code==0 or not contains($r.stderr,"STRUCTURE_PARITY") then raise("AUDIT",$mutation..": "..$r.stderr) end
+  if $mutation=="body-text" then
+    $r=invoke_stage("deck-content.mix",true)
+    if $r.exit_code==0 or not contains($r.stderr,"CONTENT_PARITY") then raise("CARD_AUDIT",$r.stderr) end
+  end
+  push($results,{mutation:$mutation,rejected:true})
+end
+write_file($out.."/deck.json",$good)
+for $name in ["deck-structure.mix","deck-content.mix"]
+  $r=invoke_stage($name,true)
+  if $r.exit_code!=0 then raise("AUDIT",$r.stderr) end
+end
+if len(read_json($out.."/content-audit.json"))==0 then raise("CARD_AUDIT","empty card audit") end
+-- Renaming every section/scene proves layout does not branch on scene ids.
+$episode=read_file($out.."/episode.mix");$html=read_file($out.."/deck.html");$j=0
+for $slide in json_parse($good).slides
+  if $slide.kind=="sting" then continue end
+  $new="renamed-"..to_string($j);$j=$j+1
+  $html=replace($html,'id="'..$slide.id..'"','id="'..$new..'"')
+  $episode=replace($episode,'"'..$slide.id..'"','"'..$new..'"')
+end
+write_file($out.."/episode.mix",$episode);write_file($out.."/deck.html",$html)
+$r=invoke_stage("deck-structure.mix")
+if $r.exit_code!=0 then raise("RENAME",$r.stderr) end
+$newdoc=read_json($out.."/deck.json");$original=json_parse($good)
+for $i=0 to len($original.slides)-1
+  if not deep_eq($newdoc.slides[$i].scene,$original.slides[$i].scene) then raise("RENAME","scene geometry changed") end
+end
+push($results,{renamed_scenes:$j,identical_geometry:true})
+write_file($out.."/results.json",json_encode($results,true))
+print($results)

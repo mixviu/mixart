@@ -1,0 +1,111 @@
+-- BT.709 real-route verification for hub branch work/pipeline-bt709 (a31305b).
+-- Chrome route: copy of the 2026-11-21 nightly (bench copy), takes re-assembled
+-- and the episode rebuilt with --no-frames (no Chrome). Native route: copy of
+-- the 2026-11-22 native trial; each recorded native part re-encoded with the
+-- branch native-deck.mix (no desk). Evidence JSON only; copies removed.
+--   mix bt709-real.mix
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$a = $cli.args
+-- PIPELINE_DIR LABEL: run the same procedure with any media/pipeline (control vs branch).
+$branch = if len($a) > 0 then $a[0] else $private.bt709_baseline_pipeline end
+$label = if len($a) > 1 then $a[1] else "branch" end
+$bench = $private.bt709_bench
+$native_src = path_join($config.runs($private), "2026-11-22-native-trial/native")
+$work = "/var/tmp/bt709-real-" .. $label
+$evidence = path_join($private.hub_root, "_var/media/bt709-real-2026-11-22/" .. $label)
+$mix = "/opt/mix/bin/mix"
+
+-- Media work is refused 23:30-03:00 (quiet window); wait it out.
+while to_number(date_format(time(), "%H")) < 3
+  sleep(30)
+end
+
+fn runx($argv, $t)
+  return run_argv_must($argv, {timeout: $t})
+end
+fn probe($p)
+  return json_parse(runx(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", $p], 300))
+end
+fn tags($p)
+  $v = filter(probe($p).streams, fn($s) = $s.codec_type == "video")[0]
+  return {space: $v.color_space, primaries: $v.color_primaries, transfer: $v.color_transfer, range: $v.color_range}
+end
+fn tagged($t)
+  return $t.space == "bt709" and $t.primaries == "bt709" and $t.transfer == "bt709" and $t.range == "tv"
+end
+
+runx(["mkdir", "-p", $evidence], 30)
+runx(["rm", "-rf", $work], 600)
+runx(["mkdir", "-p", $work], 30)
+$rev = run_argv(["git", "-C", dirname(dirname($branch)), "rev-parse", "HEAD"], {timeout: 30})
+$receipt = {pipeline: $branch, branch: if $rev.exit_code == 0 then trim($rev.stdout) else "unversioned (staged copy of work/pipeline-bt709 a31305b)" end, started: date_format(time(), "%FT%T%z"), chrome: {}, native: {}, ok: false}
+try
+  -- Chrome route
+  $run = $work .. "/chrome"
+  runx(["cp", "-a", $bench, $run], 3600)
+  $em = read_file($run .. "/episode.mix")
+  write_file($run .. "/episode.mix", replace_must($em, path_join($config.runs($private), "2026-11-21"), $run))
+  -- Takes carry absolute narration/still paths into the (pruned) original.
+  for $f in concat(glob($run .. "/takes/*/*.json"), glob($run .. "/takes/*/*.jsonl"))
+    $txt = read_file($f)
+    if contains($txt, path_join($config.runs($private), "2026-11-21")) then
+      write_file($f, replace_must($txt, path_join($config.runs($private), "2026-11-21"), $run))
+    end
+  end
+  $takes = []
+  for $tj in glob($run .. "/takes/*/take.json")
+    $td = dirname($tj)
+    runx([$mix, $branch .. "/assemble.mix", $td], 7200)
+    $t = tags($td .. "/take.mp4")
+    push($takes, {take: basename($td), tags: $t, ok: tagged($t)})
+  end
+  $receipt.chrome.takes = $takes
+  write_file($evidence .. "/chrome-build.log", runx([$mix, $branch .. "/build.mix", "--run", $run, "--no-frames"], 10800))
+  $parts = []
+  for $p in glob($run .. "/parts/*.mkv")
+    $t = tags($p)
+    push($parts, {part: basename($p), tags: $t, ok: tagged($t), duration: probe($p).format.duration})
+  end
+  $receipt.chrome.parts = $parts
+  $fin = tags($run .. "/episode.mp4")
+  $before = probe($bench .. "/episode.mp4").format.duration
+  $after = probe($run .. "/episode.mp4").format.duration
+  $receipt.chrome.final = {tags: $fin, ok: tagged($fin), duration_before: $before, duration_after: $after,
+    chapters_same: read_file($bench .. "/chapters.json") == read_file($run .. "/chapters.json"), chapters: json_parse(read_file($run .. "/chapters.json"))}
+  $receipt.chrome.take_durations = map($takes, fn($t) = {take: $t.take, duration: probe($run .. "/takes/" .. $t.take .. "/take.mp4").format.duration})
+  runx(["rm", "-rf", $run], 600)
+
+  -- Native route
+  $nrun = $work .. "/native"
+  runx(["cp", "-a", $native_src, $nrun], 3600)
+  runx(["rm", "-f", $nrun .. "/chrome"], 30)
+  $plan = json_parse(read_file($nrun .. "/episode.mix"))
+  $enc = []
+  for $k = 0 to len($plan) - 1
+    $part = $plan[$k]
+    if ($part.native ?? false) and is_dir($nrun .. "/native-" .. to_string($k)) then
+      $scenes = map(json_parse(read_file($nrun .. "/native-" .. to_string($k) .. "/job.json")).scenes, fn($s) = $s.s)
+      for $s in $scenes
+        $argv = [$mix, $branch .. "/native-deck.mix", "encode", $nrun, to_string($k), $s]
+        $r = json_parse(runx($argv, 7200))
+        $t = tags($r.path)
+        push($enc, {part: $k, scene: $s, path: basename($r.path), tags: $t, ok: tagged($t)})
+      end
+    end
+  end
+  $receipt.native.encodes = $enc
+  runx(["rm", "-rf", $nrun], 600)
+
+  $all = concat(concat($takes, $parts), $enc)
+  $receipt.ok = len($enc) > 0 and len($parts) > 0 and len(filter($all, fn($x) = not $x.ok)) == 0 and $receipt.chrome.final.ok and $receipt.chrome.final.chapters_same
+  print(if $receipt.ok then "BT709_REAL ok" else "BT709_REAL FAIL" end)
+catch $e
+  $receipt.error = to_string($e)
+  print("BT709_REAL ERROR " .. to_string($e))
+finally
+  $receipt.finished = date_format(time(), "%FT%T%z")
+  write_file($evidence .. "/receipt.json", json_encode($receipt, true))
+  run_argv(["rm", "-rf", $work], {timeout: 600})
+end

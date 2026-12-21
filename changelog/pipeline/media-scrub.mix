@@ -1,0 +1,67 @@
+-- Scrub media desk's session home so takes cannot show Mark's material (Mark,
+-- 2026-11-27: media desk is the guest/anon media desk; Fable item 2: move it off,
+-- archive rather than delete). Run from primary desk while no take is recording.
+--   mix media-scrub.mix [--dry-run]
+-- Archives to the hub state directory (0600, git-ignored), checks
+-- the sha256 of the copy, then removes the originals on media desk. Also gives
+-- media desk a neutral .gitconfig and an https remote for ~/Projects/mixviu.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {"dry-run": {}})
+$H = $private.operator_home
+$items = [".ssh", $private.ssh_backup_name, basename($private.hub_root), ".claude", ".claude.json", ".gitconfig",
+  ".local/share/claude", ".local/bin/claude", ".local/state/claude", ".cache/claude", ".cache/claude-install.sh"]
+$stamp = date_format(time(), "%Y%m%dT%H%M%S")
+$remote_tar = $private.media_scrub_prefix .. $stamp .. ".tar"
+$local_dir = path_join($private.hub_root, "_var/" .. $private.media_host .. "-scrub")
+$local_tar = path_join($local_dir, $stamp .. ".tar")
+
+fn remote($src, $bind, $t)
+  $x = ssh_mix($private.media_host, $src, {bindings: $bind, timeout: $t})
+  if not $x.ok then raise("MEDIA_DESK", trim($x.stderr) .. " " .. trim($x.stdout)) end
+  return trim($x.stdout)
+end
+
+-- refuse mid-take: the episode lock means a recording may be running
+$lk = json_parse(trim(run_argv_must(["/opt/mix/bin/mix", path_join(dirname(script_path()), "media-service.mix"), "lock", "status"], {timeout: 120})))
+if $lk.episode != nil then raise("BUSY", "media_desk episode lock held by " .. json_encode($lk.episode) .. "; scrub after it") end
+
+$present = json_parse(remote("print(json_encode(filter($items, fn($i) = exists(path_join($h, $i)))))", {items: $items, h: $H}, 60))
+print("present: " .. join($present, " "))
+if len($present) == 0 then
+  print("nothing to scrub")
+  exit(0)
+end
+if $o.opts["dry-run"] then exit(0) end
+
+-- media desk has no tar: move the items into a root-only staging dir (the session
+-- loses access at once), then Mix tar_pack it.
+$stage = $private.media_scrub_prefix .. $stamp
+remote("run_argv_must([\"install\", \"-d\", \"-m\", \"0700\", $s])
+for $i in $p
+  $dst = path_join($s, $i)
+  run_argv_must([\"mkdir\", \"-p\", dirname($dst)])
+  run_argv_must([\"mv\", path_join($h, $i), $dst])
+end
+tar_pack($s, $t)
+run_argv_must([\"chmod\", \"0600\", $t])
+print(hash_file($t, \"sha256\"))", {h: $H, t: $remote_tar, p: $present, s: $stage}, 600)
+$want = remote("print(hash_file($t, \"sha256\"))", {t: $remote_tar}, 120)
+run_argv_must(["install", "-d", "-m", "0700", $local_dir])
+run_argv_must(["scp", "-q", "-o", "BatchMode=yes", $private.media_host .. ":" .. $remote_tar, $local_tar], {timeout: 600})
+run_argv_must(["chmod", "0600", $local_tar])
+if hash_file($local_tar, "sha256") != $want then raise("COPY", "archive digest mismatch; nothing removed on media_desk") end
+print("archived " .. $local_tar .. " sha256 " .. $want)
+
+-- remove originals; neutral replacements for what the session still needs
+remote("run_argv_must([\"rm\", \"-rf\", $s])
+run_argv_must([\"shred\", \"-u\", $t])
+run_argv_must([\"install\", \"-d\", \"-m\", \"0700\", \"-o\", $uid, \"-g\", $gid, path_join($h, \".ssh\")])
+write_file(path_join($h, \".gitconfig\"), \"[user]\\n\\tname = MixViu demo\\n\\temail = demo@example.com\\n[init]\\n\\tdefaultBranch = main\\n\")
+run_argv_must([\"chown\", $uid .. \":\" .. $gid, path_join($h, \".gitconfig\")])
+$m = path_join($h, \"Projects/mixviu\")
+if is_dir($m) then run_argv_must([\"runuser\", \"-u\", $login, \"--\", \"git\", \"-C\", $m, \"remote\", \"set-url\", \"origin\", \"https://github.com/mixviu/mixviu.git\"]) end
+print(\"removed\")", {s: $stage, h: $H, t: $remote_tar, uid: $private.session_uid, gid: $private.session_gid, login: $private.operator_user}, 300)
+$left = json_parse(remote("print(json_encode(filter($items, fn($i) = $i != \".gitconfig\" and exists(path_join($h, $i)) and $i != \".ssh\")))", {items: $items, h: $H}, 60))
+print(json_encode({scrubbed: $present, left: $left, archive: $local_tar}))

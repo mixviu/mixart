@@ -1,0 +1,165 @@
+-- version: 0.1.0
+$config = require("changelog-config.mix")
+-- nightly_lib.mix: the pure decisions behind nightly.mix (Fable's rulings,
+-- 2026-11-30), kept apart so nightly_test.mix can check them on fixtures.
+-- No process, ssh or file access except media desk_gold, which only reads files.
+
+-- The gold whose release set holds this viud binary (by SHA256SUMS), newest
+-- receipt first; nil when no release set matches (a dev ship, or unknown).
+fn media_desk_gold($hub, $viud_hash)
+  if len($viud_hash ?? "") != 64 then return nil end
+  $best = nil
+  $best_m = 0
+  for $f in glob($hub .. "/_var/cutover-release/*/SHA256SUMS")
+    for $line in split(read_file($f), "\n")
+      $w = split(trim($line), " ")
+      if len($w) >= 2 and $w[0] == $viud_hash and ends_with(trim($line), "viud") then
+        $m = stat($f).mtime
+        if $m > $best_m then
+          $best_m = $m
+          $best = basename(dirname($f))
+        end
+      end
+    end
+  end
+  return $best
+end
+
+-- What tonight's gold does, before any build.
+--   $c: {sha, receipt, prior, media desk_gold, media desk_ahead, media desk_dev, holds: {staging desk, media desk}}
+--   receipt: _var/gold/SHA.json (or {}); prior: RUN/gold.json (or nil);
+--   media desk_ahead: media desk's gold is a strict descendant of the cut.
+-- Returns {action, stages, reason}; action is one of rolled-back-before, interrupted, already,
+-- no-downgrade, staging desk-busy (a valid hold), staging desk-locked, media desk-held, ship
+-- (with displaced when a staging desk dev ship comes off). stages: the first gold_ship
+-- call (empty when staging desk already passed this commit).
+fn plan($c)
+  $r = $c.receipt ?? {}
+  $d7 = $r[$config.read().media_host] ?? $r.media_desk ?? {}
+  $p = $c.prior ?? {}
+  $retry = $c.retry_media_desk == true and $d7.rolled_back == "rolled-back" and $d7.reconcile == nil
+  if $d7.rolled_back != nil and not $retry then
+    return {action: "rolled-back-before", stages: [], reason: "media_desk was rolled back from this commit (" .. $d7.rolled_back .. "): no retry; fix it, then ship by hand"}
+  end
+  if ($p.phase ?? "") == ($config.read().media_host .. "-installing") and ($p.sha ?? "") == $c.sha then
+    return {action: "interrupted", stages: [], reason: "a media_desk install of this commit started (" .. ($p.phase_at ?? "?") .. ") and never finished: no retry, a reset may have cut it short"}
+  end
+  if not $retry and ($d7.started ?? false) and ($d7.check_rc ?? 0) == -1 and $d7.snapshot != nil then
+    return {action: "interrupted", stages: [], reason: "the gold receipt shows a media_desk upgrade (snapshot " .. $d7.snapshot .. ") with no result: no retry"}
+  end
+  -- Only what media desk runs now proves "already" (Astra, 2026-11-30): a past
+  -- pass in the receipt may have been rolled back since.
+  -- An overlay can leave viud's checksum intact (e.g. a Mix files ship).
+  if $c.media_desk_gold == $c.sha and not ($c.media_desk_dev ?? false) then
+    return {action: "already", stages: [], reason: "media_desk already runs this commit"}
+  end
+  if $c.media_desk_ahead then
+    return {action: "no-downgrade", stages: [], reason: "media_desk runs " .. substr($c.media_desk_gold ?? "", 0, 8) .. ", newer than the cut"}
+  end
+  if $c.holds.media_desk != nil then
+    return {action: "media_desk-held", stages: [], reason: $c.holds.media_desk}
+  end
+  -- Fable 2026-12-18 (_decisions/2026-12-18-staging desk-gold-over-dev.md):
+  -- only a valid staging desk.hold blocks (holds.staging desk is set by the caller only
+  -- for one); a leftover dev ship (staging desk_flag) is replaced by gold, which
+  -- is staging doing its job; a live ship lock after the wait skips.
+  $passed = ($r[$config.read().staging_host] ?? $r.staging_desk ?? {}).check_ok ?? false
+  if not $passed and $c.holds.staging_desk != nil then
+    return {action: "staging_desk-busy", stages: [], reason: $c.holds.staging_desk .. "; staging_desk has not passed this commit: staging is never bypassed"}
+  end
+  if not $passed and $c.staging_desk_lock != nil then
+    return {action: "staging_desk-locked", stages: [], reason: "staging_desk ship lock still held after the wait (" .. $c.staging_desk_lock .. "); staging_desk has not passed this commit"}
+  end
+  $p = {action: "ship", stages: if $passed then [] else ["gate", "relmix", "verdict", "fetch", $config.read().staging_host] end, reason: nil}
+  if not $passed and $c.staging_desk_flag != nil then $p.displaced = "gold replaces the dev ship on staging_desk: " .. $c.staging_desk_flag end
+  return $p
+end
+
+-- Just before the media desk stage: nil to go ahead, else why not.
+--   $hm: local minutes since midnight; $rc/$fg: the hypervisor tty0 read.
+-- $hm is kept for callers; the 03:30 deadline went on 2026-12-06 (Mark: the
+-- run now waits for the nightly batch, which lands about 04:00-05:00, and
+-- media desk may restart at any time since 2026-12-03).
+fn media_desk_gate($hm, $rc, $fg)
+  if $rc != 0 then return "hypervisor VT unknown (ssh rc " .. to_string($rc) .. ")" end
+  if $fg == "tty" .. $config.read().media_session then return "the media desk is on the foreground VT: no unattended viud restart" end
+  return nil
+end
+
+-- The waiver ids in force on $today (YYYY-MM-DD) from _etc/media desk-waivers
+-- ($waivers: its media desk_waivers list). An entry without a string id or a
+-- parseable expires date counts as expired (fail closed).
+fn media_desk_waived_ids($waivers, $today)
+  $ids = []
+  if type($waivers) != "list" or type($today) != "string" then return $ids end
+  for $w in $waivers
+    if type($w) == "map" and type($w.id ?? nil) == "string" and type($w.expires ?? nil) == "string" and len($w.expires) == 10 then
+      -- Compare epochs, not strings, so an odd but parseable date format
+      -- cannot read as perpetually in force (GLM r1 nit 2). Inclusive: in
+      -- force through the expiry day.
+      $exp = -1
+      $now = 0
+      try
+        $exp = date_parse($w.expires)
+        $now = date_parse($today)
+      catch $e
+        $exp = -1
+      end
+      if $exp >= $now and $exp > 0 then push($ids, $w.id) end
+    end
+  end
+  return $ids
+end
+
+-- After the media desk stage. $d7: the receipt's media desk entry (nil if the stage
+-- never started); $pf_rc: media-service.mix preflight exit code; $waivers and
+-- $today: see media desk_waived_ids.
+-- Returns ok (shipped), ok-incomplete (shipped, check INCOMPLETE and every
+-- NOT RUN row waived: Fable 2026-12-15, never a PASS), untouched (failed
+-- before the snapshot, media desk not changed), reconcile (unknown install
+-- state) or rollback (check or media preflight failure).
+fn media_desk_outcome($d7, $pf_rc, $waivers, $today)
+  -- No snapshot: gold_ship stops before the upgrade unless it has one (and
+  -- saves it first, 0.4.6), so media desk was not changed (GLM, 2026-11-30).
+  if $d7 == nil or $d7.snapshot == nil then return "untouched" end
+  if $d7.reconcile != nil then return "reconcile" end
+  if $pf_rc != 0 or not ($d7.check_ok ?? false) then return "rollback" end
+  if ($d7.check_rc ?? -1) == 0 then return "ok" end
+  if ($d7.check_rc ?? -1) != 2 then return "rollback" end
+  -- INCOMPLETE: only a structured, non-empty NOT RUN list wholly inside the
+  -- unexpired waivers ships; anything else rolls back.
+  $nr = $d7.not_run ?? nil
+  if type($nr) != "list" or len($nr) == 0 then return "rollback" end
+  $ok = media_desk_waived_ids($waivers, $today)
+  if all($nr, fn($x) = contains($ok, $x)) then return "ok-incomplete" end
+  return "rollback"
+end
+
+-- Notification for a result: nil (quiet), {urgent: bool, title, body}.
+fn notice($g)
+  $res = $g.result ?? "?"
+  if contains(["shipped", "already", "skipped", "dry-run"], $res) then return nil end
+  $urgent = contains(["interrupted", "rollback-failed", "rolled-back-before", "lock-lost", "rolled-back-unlocked"], $res)
+  return {urgent: $urgent, title: "Nightly gold " .. $g.date .. ": " .. $res, body: ($g.reason ?? $g.media_desk_skipped ?? "") .. " (RUN/gold.json)"}
+end
+
+-- The nightly batch decides the cut (Mark, 2026-12-06: the date's video
+-- covers that day's batch, which merges hours after midnight). $pr: the
+-- "Nightly batch DATE" PR ({state, mergedAt}) or nil; $midnight: epoch of
+-- DATE+1 00:00 local. Returns {cut, wait, why}; wait while it is open.
+fn batch_cut($pr, $midnight)
+  if $pr == nil then return {cut: $midnight, wait: false, why: "no batch PR"} end
+  if $pr.state == "MERGED" then return {cut: max(date_parse($pr.mergedAt) + 1, $midnight), wait: false, why: "batch merged"} end
+  if $pr.state == "OPEN" then return {cut: $midnight, wait: true, why: "batch still open"} end
+  return {cut: $midnight, wait: false, why: "batch closed unmerged"}
+end
+
+-- Episode window start: the previous episode's cut ($last, ISO or nil), so
+-- each merge is in exactly one episode. With no record, or a record not
+-- before this cut (a rerun), the date's own day: midnight - 24 h.
+fn episode_since($last, $cut, $midnight)
+  if $last == nil or $last == "" then return $midnight - 86400 end
+  $l = date_parse($last)
+  if $l >= $cut then return $midnight - 86400 end
+  return $l
+end

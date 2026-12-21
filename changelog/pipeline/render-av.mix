@@ -1,0 +1,57 @@
+-- Native episode planner. --plan-only stages a portable, confined job for CBC.
+$config = require("changelog-config.mix")
+$cli = $config.start(args(), false)
+$o = getopt($cli.args,{run:{arg:true},out:{arg:true},av:{arg:true},mixd:{arg:true},cores:{arg:true},cpu:{arg:true},mem:{arg:true},"plan-only":{},chapters:{}})
+if len($o.errors)>0 or len($o.rest)>0 or $o.opts.run == nil then raise("USAGE","render-av.mix --run DIR [--out FILE.webm|FILE.mp4] [--av PATH] [--cpu N] [--mem BYTES] [--plan-only] [--chapters]") end
+$lib = require("av-plan.mix")
+$run = realpath($o.opts.run)
+if $run == nil then raise("AV_RUN","run directory does not exist") end
+$out = $o.opts.out ?? path_join($run,"episode.webm")
+$kind = if ends_with(lower($out),".mp4") then "mp4" else "webm" end
+if not ends_with(lower($out),"." .. $kind) then raise("AV_OUT","output must end in .webm or .mp4") end
+$dir = path_join($run,"av")
+if is_dir($dir) then raise("AV_EXISTS",$dir .. " exists; use a fresh run copy") end
+$cores = if $o.opts.cores != nil then to_number($o.opts.cores) else to_number(trim(run_argv_must(["nproc"]))) end
+if $cores<1 or $cores!=floor($cores) then raise("AV_CORES","--cores must be a positive integer") end
+$plan = $lib.plan_run($run,$dir,$o.opts.mixd ?? "/opt/mix/bin/mixd",$cores)
+-- --chapters: embed chapters from the run's youtube.json description
+-- ("m:ss Title" lines), the same list YouTube shows. Opt-in: an av without
+-- chapter support refuses the timeline field (deny_unknown_fields).
+if $o.opts.chapters then
+  $yt = path_join($run,"youtube.json")
+  if not is_file($yt) then raise("AV_CHAPTERS","--chapters needs " .. $yt) end
+  -- Tidied, never fatal: a list YouTube would reject is repaired the same way
+  -- episode.mix repairs the description; too few chapters means none.
+  $ch = $lib.tidy_chapters($lib.chapter_lines(json_parse(read_file($yt)).description),$plan.timeline.duration_s)
+  if len($ch)>0 then $plan.timeline.chapters = $ch end
+  write_file(path_join($dir,"chapters-embedded.json"),json_encode($ch,true))
+end
+write_file(path_join($dir,"timeline.json"),json_encode($plan.timeline,true))
+write_file(path_join($dir,"chapters.json"),json_encode($plan.chapters,true))
+$receipt = {status:"planned",seconds:$plan.timeline.duration_s,parts:$plan.parts,encode:$plan.timeline.encode,encode_policy:$plan.encode_policy,missing_endpoint_fades:false,programme_fades:$plan.programme_fades}
+write_file(path_join($dir,"render.json"),json_encode($receipt,true))
+if $o.opts["plan-only"] then print(json_encode($receipt)); exit(0) end
+$av = $o.opts.av ?? "/opt/mix/bin/av"
+-- av #294 ceilings: passed only when set, so an older av without them still runs.
+$limits = []
+if $o.opts.cpu != nil then $limits = concat($limits,["--cpu",$o.opts.cpu]) end
+if $o.opts.mem != nil then $limits = concat($limits,["--mem",$o.opts.mem]) end
+$receipt.limits = {cpu:$o.opts.cpu,mem:$o.opts.mem}
+$t = monotonic()
+$r = run_argv(concat([$av,"render",path_join($dir,"timeline.json"),"--out",$out],$limits),{timeout:2700})
+write_file(path_join($dir,"render.stdout"),$r.stdout)
+write_file(path_join($dir,"render.stderr"),$r.stderr)
+$receipt.render_s = monotonic()-$t
+$receipt.exit_code = $r.exit_code
+$receipt.out = $out
+$receipt.status = "failed"
+write_file(path_join($dir,"render.json"),json_encode($receipt,true))
+if not $r.ok then raise("AV_RENDER",$r.stderr) end
+$receipt.render = json_parse(trim($r.stdout))
+$receipt.probe = json_parse(run_argv_must([$av,"probe",$out],{timeout:600}))
+write_file(path_join($dir,"render.json"),json_encode($receipt,true))
+$lib.verify_probe($receipt.probe,$receipt.seconds,$kind)
+$lib.verify_audio($receipt.render.audio)
+$receipt.status = "verified"
+write_file(path_join($dir,"render.json"),json_encode($receipt,true))
+print(json_encode($receipt))

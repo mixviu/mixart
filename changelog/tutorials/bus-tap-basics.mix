@@ -1,0 +1,33 @@
+-- Tutorial: Bus Tap, the live Bus traffic app (PR #140). The take's own Bus
+-- calls (sent by the tutorial runner as an anonymous caller) appear in the
+-- table, so the viewer sees each step arrive. Bodies are never shown.
+{
+  id: "bus-tap-basics",
+  title: "Bus Tap: watch the Bus live",
+  covers: ["apps/bustap"],
+  apps: ["bustap"],
+  target: {app_id: "mixviu.bustap"},
+  max_seconds: 180,
+  setup: [["bustap", "!bustap.window", {action: "maximize"}], ["bustap", "bustap.filter", {hide: [], own: false, text: "", services: [], commands: [], directions: []}],
+          ["bustap", "bustap.pause", {on: false}],
+          ["bustap", "bustap.clear", {}]],
+  steps: [
+    {id: "intro", say: "This is Bus Tap. Every message on this desk's Bus scrolls past here as it happens: who sent it, to whom, the command, the result and its size. Message bodies are never requested.",
+      do: [], hold: 3.0},
+    {id: "flood", say: "An idle desk is not quiet. The panel polls the compositor and reads settings every few seconds, and those replies are around eighty kilobytes each.",
+      do: [], hold: 2.5},
+    {id: "hide", say: "Hide the noisy services, the panel, settings and the broker's own topic traffic, with one call: the same one the Hide service button makes.",
+      do: [["bustap", "bustap.filter", {hide: ["shell", "settingsd", "noded"]}]], hold: 2.0},
+    {id: "call", say: "Now ask the compositor for its window list. The request and its reply arrive at the bottom, from an anonymous caller: this tutorial script.",
+      do: [["comp", "!comp.windows.list", {}], ["comp", "!comp.windows.list", {}]], hold: 2.5},
+    {id: "text", say: "Type a filter to narrow the table to just the window list calls.",
+      do: [["bustap", "bustap.filter", {text: "windows.list"}]], hold: 2.0},
+    {id: "pause", say: "Pause freezes the table so you can read it. Totals and dropped-message counts keep counting underneath, so no loss is ever hidden.",
+      do: [["bustap", "bustap.pause", {on: true}]], hold: 2.5},
+    {id: "resume", say: "Resume, clear the filter, and the live feed carries on.",
+      do: [["bustap", "bustap.pause", {on: false}], ["bustap", "bustap.filter", {text: ""}]], hold: 2.0},
+    {id: "outro", say: "Every control here is a Bus command too, so an agent can watch exactly what it sends, and what it gets back.",
+      do: [], hold: 2.0}
+  ],
+  cleanup: [["bustap", "bustap.filter", {hide: [], text: ""}], ["bustap", "bustap.pause", {on: false}]]
+}

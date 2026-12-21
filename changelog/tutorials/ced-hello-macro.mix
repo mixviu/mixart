@@ -1,0 +1,30 @@
+-- Lab tutorial: write a hello world macro in the editor and run it.
+-- {read_file: NAME} params are read by the runner from this folder.
+{
+  id: "ced-hello-macro",
+  title: "Your first macro: hello world in the editor",
+  covers: ["apps/ced", "libraries/macros"],
+  apps: ["ced"],
+  target: {app_id: "mixviu.ced"},
+  max_seconds: 150,
+  setup: [["ced", "ced.macros.remove", {id: "hello-world"}]],
+  steps: [
+    {id: "intro", say: "Macros are short Mix scripts that drive any MixViu app over the Bus. Let's write one in the editor and run it.",
+      do: [], hold: 0.6},
+    {id: "create", say: "Create a macro called Hello world. The editor keeps it with your own macros, and opens its source.",
+      do: [["ced", "ced.macros.new", {title: "Hello world"}],
+           ["ced", "ced.macros.put", {id: "hello-world", text: {read_file: "hello-world.macro.mix"}}],
+           ["ced", "ced.open", {paths: ["@operator_home@/.config/mix/macros/ced/hello-world.mix"]}]], hold: 1.0},
+    {id: "explain", say: "The body is short. It asks which app it is running for, then sends that app a type command carrying the greeting.",
+      do: [], hold: 1.0},
+    {id: "newdoc", say: "Open a new, empty document for the macro to write into.",
+      do: [["ced", "ced.new", {}]], hold: 0.8},
+    {id: "run", say: "Now run it. The greeting appears, typed through the same Bus call an agent would use.",
+      do: [["ced", "ced.macros.run", {id: "hello-world"}]], hold: 1.5},
+    {id: "outro", say: "That is a complete macro: five lines of Mix, run with one Bus call that an agent can make too.",
+      do: [["ced", "ced.macros.output", {}]], hold: 1.0}
+  ],
+  -- Close the demo document and the macro source (the take's own tabs; ced
+  -- restores open tabs at its next launch, so a take must not leave any).
+  cleanup: [["ced", "ced.execute", {id: "file.close", params: {args: {force: true}}}], ["ced", "ced.execute", {id: "file.close", params: {args: {force: true}}}]]
+}

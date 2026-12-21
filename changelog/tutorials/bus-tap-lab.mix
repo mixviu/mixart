@@ -1,0 +1,34 @@
+-- Build-story take (Bus sniffer, stages 1-2): the lab tap runs as a Bus
+-- citizen in the left pane; the right pane makes calls and changes its
+-- filter over the Bus. Uses the configured hub’s Bus tap lab script.
+-- Not a filler tutorial: used by the standalone "Build: a Bus sniffer" video.
+{
+  id: "bus-tap-lab",
+  title: "Building a Bus sniffer: the lab prototype",
+  covers: ["engines/mix", "libraries/mix-shell"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 180,
+  setup: [["term", "!term.window", {action: "maximize"}], ["term", "!term.dialog", {answer: "done"}], ["term", "term.type", {tab: 1, text: "clear\n"}]],
+  steps: [
+    {id: "intro", say: "Here is the first prototype: forty lines of Mix that ask the broker for its observation feed and print every message.",
+      do: [["term", "term.type", {tab: 1, text: "cd @hub_root@/_lab/bus-tap\n"}],
+           ["term", "term.type", {tab: 1, text: "clear\n"}]], hold: 0.6},
+    {id: "start", say: "It runs as a Bus citizen with mix serve. Straight away the desk's own chatter pours in: the panel polling the compositor, settings being read, topics published.",
+      do: [["term", "term.type", {tab: 1, text: "/opt/mix/bin/mix --serve bus-tap.mix\n"}]], hold: 3.0},
+    {id: "split", say: "Split the window. The new pane is an ordinary Mix shell on the same Bus.",
+      do: [["term", "pane.split_right", {}]], hold: 1.0},
+    {id: "filter", say: "A daemon has no command line, so the sniffer's settings are Bus commands too. Narrow it to just the two commands we are about to send.",
+      do: [["term", "term.type", {tab: 1, text: "send \"bus-tap\" \"bus-tap.filter\" body={commands: [\"term.tabs\", \"comp.windows.list\"]}\n"}],
+           ["term", "term.type", {tab: 1, text: "clear\n"}]], hold: 2.0},
+    {id: "call", say: "Ask the terminal for its tabs. On the left, the request and its reply appear. The broker does the filtering, so nothing else is even sent to the sniffer.",
+      do: [["term", "term.type", {tab: 1, text: "send \"term\" \"term.tabs\" body={}\n"}]], hold: 2.0},
+    {id: "comp", say: "Ask the compositor for its windows. Every call on this desk passes through the broker, so every call shows up.",
+      do: [["term", "term.type", {tab: 1, text: "clear\n"}],
+           ["term", "term.type", {tab: 1, text: "send \"comp\" \"comp.windows.list\" body={}\n"}],
+           ["term", "term.type", {tab: 1, text: "clear\n"}]], hold: 2.0},
+    {id: "outro", say: "It works, but a terminal full of lines is not a tool. Next, a real app.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.execute", {id: "pane.close"}]]
+}

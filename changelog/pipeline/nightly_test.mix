@@ -1,0 +1,239 @@
+-- version: 0.1.0
+-- nightly_test.mix: nightly_lib.mix decisions on fixtures, plus the receipt
+-- contract nightly.mix depends on (gold_ship's media desk stage writes check_ok;
+-- Fable, 2026-11-30). No ssh, no gold_ship run, no desk access.
+-- Run: /opt/mix/bin/mix changelog/pipeline/nightly_test.mix
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$here = dirname(realpath(script_path()))
+$L = require(path_join($here, "nightly_lib.mix"))
+$fails = 0
+fn check($name, $pass)
+  print((if $pass then "PASS " else "FAIL " end) .. $name)
+  return if $pass then 0 else 1 end
+end
+$A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+$B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+$free = {staging_desk: nil, media_desk: nil}
+fn base($over)
+  $c = {sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", receipt: {}, prior: nil, media_desk_gold: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", media_desk_ahead: false, holds: {staging_desk: nil, media_desk: nil}}
+  for $k in keys($over)
+    $c[$k] = $over[$k]
+  end
+  return $c
+end
+
+-- plan()
+$p = $L.plan(base({}))
+$fails = $fails + check("fresh cut ships, full first call", $p.action == "ship" and len($p.stages) == 5 and $p.stages[4] == "staging_desk")
+$p = $L.plan(base({receipt: {staging_desk: {check_ok: true}}}))
+$fails = $fails + check("staging_desk already passed: first call skipped", $p.action == "ship" and len($p.stages) == 0)
+$p = $L.plan(base({media_desk_gold: $A}))
+$fails = $fails + check("media_desk runs the cut: already", $p.action == "already")
+$p = $L.plan(base({receipt: {media_desk: {check_ok: true, check_rc: 0}}}))
+$fails = $fails + check("a past receipt pass alone is not already (media_desk runs B)", $p.action == "ship")
+$p = $L.plan(base({receipt: {media_desk: {check_ok: false, check_rc: 1, rolled_back: "rolled-back"}}}))
+$fails = $fails + check("rolled back from this commit: no retry", $p.action == "rolled-back-before")
+$fails = $fails + check("rolled-back-before is urgent", ($L.notice({date: "d", result: "rolled-back-before"}) ?? {}).urgent == true)
+$p = $L.plan(base({media_desk_ahead: true}))
+$fails = $fails + check("media_desk newer than the cut: no-downgrade", $p.action == "no-downgrade")
+$p = $L.plan(base({prior: {sha: $A, phase: "media_desk-installing", phase_at: "t"}}))
+$fails = $fails + check("interrupted install in gold.json: no retry", $p.action == "interrupted")
+$p = $L.plan(base({prior: {sha: $B, phase: "media_desk-installing"}}))
+$fails = $fails + check("interrupted install of another sha does not block", $p.action == "ship")
+$p = $L.plan(base({receipt: {media_desk: {started: true, check_rc: -1, check_ok: false, snapshot: "s"}}}))
+$fails = $fails + check("receipt media_desk upgrade started, no result: interrupted", $p.action == "interrupted")
+$p = $L.plan(base({receipt: {media_desk: {started: true, check_rc: -1, check_ok: false}}}))
+$fails = $fails + check("receipt media_desk stopped before its snapshot: retried", $p.action == "ship")
+$p = $L.plan(base({holds: {staging_desk: "hold: sol proof", media_desk: nil}}))
+$fails = $fails + check("staging_desk held and not passed: staging_desk-busy", $p.action == "staging_desk-busy")
+$p = $L.plan(base({receipt: {staging_desk: {check_ok: true}}, holds: {staging_desk: "flag: viud", media_desk: nil}}))
+$fails = $fails + check("staging_desk held but already passed: media_desk still ships", $p.action == "ship" and len($p.stages) == 0)
+$p = $L.plan(base({holds: {staging_desk: nil, media_desk: "flag: av"}}))
+$fails = $fails + check("media_desk held: no gold", $p.action == "media_desk-held")
+-- Fable 2026-12-18 ruling 9: a leftover dev ship is replaced, a valid hold
+-- blocks, an expired hold ships, a lock still held after the wait skips.
+$p = $L.plan(base({staging_desk_flag: "mix+mixd 8fc23086"}))
+$fails = $fails + check("staging_desk dev flag: ships, full call, displaced noted", $p.action == "ship" and len($p.stages) == 5 and contains($p.displaced ?? "", "8fc23086"))
+$p = $L.plan(base({receipt: {staging_desk: {check_ok: true}}, staging_desk_flag: "viud"}))
+$fails = $fails + check("staging_desk flag but already passed: no displacement note", $p.action == "ship" and $p.displaced == nil)
+$p = $L.plan(base({staging_desk_lock: "dev_ship viud pid 1"}))
+$fails = $fails + check("staging_desk lock held after the wait: staging_desk-locked", $p.action == "staging_desk-locked")
+$P = require(path_join($private.hub_root, $private.hub_policy_lib))
+$ht = env("TMPDIR", "/tmp") .. "/nightly-hold-test." .. uuid()
+mkdir($ht, {parents: true})
+$hf = $ht .. "/staging_desk.hold"
+$now = time()
+write_file($hf, json_encode({owner: "sol", reason: "proof", expires: $now + 3600}))
+$hv = $P.hold($hf, $now, "staging_desk", 86400, false)
+$fails = $fails + check("valid staging_desk hold blocks", $hv.block != nil and $L.plan(base({holds: {staging_desk: $hv.block, media_desk: nil}})).action == "staging_desk-busy")
+write_file($hf, json_encode({owner: "sol", reason: "proof", expires: $now - 60}))
+$hv = $P.hold($hf, $now, "staging_desk", 86400, false)
+$fails = $fails + check("expired staging_desk hold is ignored and ships", $hv.block == nil and $hv.warning != nil and $L.plan(base({holds: {staging_desk: $hv.block, media_desk: nil}})).action == "ship")
+write_file($hf, "sol proof")
+$hv = $P.hold($hf, $now, "staging_desk", 86400, false)
+$fails = $fails + check("unowned staging_desk hold is ignored with a warning", $hv.block == nil and contains($hv.warning ?? "", "invalid"))
+write_file($hf, json_encode({owner: "sol", reason: "proof", expires: $now + 90000}))
+$fails = $fails + check("staging_desk hold over 24 h is ignored", $P.hold($hf, $now, "staging_desk", 86400, false).block == nil)
+write_file($hf, "sol proof")
+$fails = $fails + check("media_desk junk hold still fails closed", $P.hold($hf, $now).block != nil)
+$rmh = run_argv(["rm", "-rf", $ht])
+if $rmh.exit_code != 0 then eprint("cleanup failed: " .. $ht) end
+
+-- media desk_gate()
+$fails = $fails + check("01:25 tty5 goes", $L.media_desk_gate(85, 0, "tty5") == nil)
+$fails = $fails + check("tty4 refuses", $L.media_desk_gate(85, 0, "tty4") != nil)
+$fails = $fails + check("unknown VT refuses", $L.media_desk_gate(85, 255, "") != nil)
+$fails = $fails + check("06:30 goes (no deadline since 2026-12-06)", $L.media_desk_gate(390, 0, "tty5") == nil)
+
+-- batch_cut() and episode_since()
+$mid = date_parse("2026-12-05T14:00:00Z")
+$b = $L.batch_cut(nil, $mid)
+$fails = $fails + check("no batch PR: midnight cut, no wait", $b.cut == $mid and not $b.wait)
+$b = $L.batch_cut({state: "OPEN", mergedAt: nil}, $mid)
+$fails = $fails + check("open batch: wait", $b.wait)
+$b = $L.batch_cut({state: "MERGED", mergedAt: "2026-12-05T18:54:02Z"}, $mid)
+$fails = $fails + check("merged batch: cut just after its merge", $b.cut == date_parse("2026-12-05T18:54:03Z") and not $b.wait)
+$b = $L.batch_cut({state: "MERGED", mergedAt: "2026-12-05T13:00:00Z"}, $mid)
+$fails = $fails + check("batch merged before midnight: midnight cut", $b.cut == $mid)
+$b = $L.batch_cut({state: "CLOSED", mergedAt: nil}, $mid)
+$fails = $fails + check("closed batch: midnight cut, no wait", $b.cut == $mid and not $b.wait)
+$cut = date_parse("2026-12-06T19:00:00Z")
+$mid6 = date_parse("2026-12-06T14:00:00Z")
+$fails = $fails + check("since = previous cut", $L.episode_since("2026-12-06T00:00:00Z", $cut, $mid6) == date_parse("2026-12-06T00:00:00Z"))
+$fails = $fails + check("no record: the date's day", $L.episode_since(nil, $cut, $mid6) == $mid6 - 86400)
+$fails = $fails + check("record not before the cut (rerun): the date's day", $L.episode_since("2026-12-06T19:00:00Z", $cut, $mid6) == $mid6 - 86400)
+
+-- media desk_outcome()
+$W = [{id: "screencast-handshake", owner: "o", reason: "r", expires: "2026-12-21"}]
+$T = "2026-12-15"
+$inc = {snapshot: "s", check_ok: true, check_rc: 2, not_run: ["screencast-handshake"]}
+$fails = $fails + check("check ok + preflight ok", $L.media_desk_outcome({snapshot: "s", rollback: "pct rollback 200 s", check_ok: true, check_rc: 0}, 0, $W, $T) == "ok")
+$fails = $fails + check("rc 2, waived NOT RUN: ok-incomplete", $L.media_desk_outcome($inc, 0, $W, $T) == "ok-incomplete")
+$fails = $fails + check("rc 2, waiver expires today: ok-incomplete", $L.media_desk_outcome($inc, 0, $W, "2026-12-21") == "ok-incomplete")
+$fails = $fails + check("rc 2, waiver expired: rollback", $L.media_desk_outcome($inc, 0, $W, "2026-12-22") == "rollback")
+$fails = $fails + check("rc 2, no waivers file: rollback", $L.media_desk_outcome($inc, 0, nil, $T) == "rollback")
+$fails = $fails + check("rc 2, waiver without expiry: rollback", $L.media_desk_outcome($inc, 0, [{id: "screencast-handshake"}], $T) == "rollback")
+$fails = $fails + check("rc 2, waiver bad expiry: rollback", $L.media_desk_outcome($inc, 0, [{id: "screencast-handshake", expires: "21/12/2026"}], $T) == "rollback")
+$fails = $fails + check("rc 2, other NOT RUN too: rollback", $L.media_desk_outcome({snapshot: "s", check_ok: true, check_rc: 2, not_run: ["screencast-handshake", "check:x"]}, 0, $W, $T) == "rollback")
+$fails = $fails + check("rc 2, no NOT RUN list: rollback", $L.media_desk_outcome({snapshot: "s", check_ok: true, check_rc: 2}, 0, $W, $T) == "rollback")
+$fails = $fails + check("rc 2, empty NOT RUN list: rollback", $L.media_desk_outcome({snapshot: "s", check_ok: true, check_rc: 2, not_run: []}, 0, $W, $T) == "rollback")
+$fails = $fails + check("rc 2, waived, preflight failed: rollback", $L.media_desk_outcome($inc, 1, $W, $T) == "rollback")
+$fails = $fails + check("rc 2, waived, check_ok false: rollback", $L.media_desk_outcome({snapshot: "s", check_ok: false, check_rc: 2, not_run: ["screencast-handshake"]}, 0, $W, $T) == "rollback")
+$fails = $fails + check("check failed: rollback", $L.media_desk_outcome({snapshot: "s", check_ok: false, check_rc: 1}, 0, $W, $T) == "rollback")
+$fails = $fails + check("preflight failed: rollback", $L.media_desk_outcome({snapshot: "s", check_ok: true, check_rc: 0}, 1, $W, $T) == "rollback")
+$fails = $fails + check("never started: untouched", $L.media_desk_outcome(nil, 1, $W, $T) == "untouched")
+$fails = $fails + check("started, no snapshot: untouched", $L.media_desk_outcome({started: true, check_rc: -1}, 1, $W, $T) == "untouched")
+$fails = $fails + check("snapshot, no result: rollback", $L.media_desk_outcome({started: true, check_rc: -1, snapshot: "s", rollback: "pct rollback 200 s"}, 0, $W, $T) == "rollback")
+$LW = load_data(path_join($private.hub_root, $private.hub_media_waivers))[$private.media_host .. "_waivers"]
+$fails = $fails + check("live waiver file: every entry well-formed", type($LW) == "list" and all($LW, fn($w) = type($w.id ?? nil) == "string" and type($w.owner ?? nil) == "string" and type($w.reason ?? nil) == "string" and len($L.media_desk_waived_ids([$w], "2000-01-01")) == 1))
+
+-- notice()
+$fails = $fails + check("shipped is quiet", $L.notice({date: "d", result: "shipped"}) == nil)
+$fails = $fails + check("staging_desk-busy notifies, not urgent", ($L.notice({date: "d", result: "staging_desk-busy", reason: "r"}) ?? {urgent: true}).urgent == false)
+$fails = $fails + check("rollback-failed is urgent", ($L.notice({date: "d", result: "rollback-failed"}) ?? {}).urgent == true)
+$fails = $fails + check("interrupted is urgent", ($L.notice({date: "d", result: "interrupted"}) ?? {}).urgent == true)
+
+-- media desk_gold() on a throwaway hub
+$tmp = env("TMPDIR", "/tmp") .. "/nightly-test." .. uuid()
+mkdir($tmp .. "/_var/cutover-release/" .. $A, {parents: true})
+mkdir($tmp .. "/_var/cutover-release/" .. $B, {parents: true})
+$h = "1111111111111111111111111111111111111111111111111111111111111111"
+write_file($tmp .. "/_var/cutover-release/" .. $A .. "/SHA256SUMS", "2222222222222222222222222222222222222222222222222222222222222222  viud\n" .. $h .. "  inputd\n")
+write_file($tmp .. "/_var/cutover-release/" .. $B .. "/SHA256SUMS", $h .. "  viud\n")
+$fails = $fails + check("media_desk_gold finds the release by viud hash", $L.media_desk_gold($tmp, $h) == $B)
+$fails = $fails + check("media_desk_gold ignores other binaries' hashes", $L.media_desk_gold($tmp, "2222222222222222222222222222222222222222222222222222222222222222") == $A)
+$fails = $fails + check("media_desk_gold unknown hash is nil", $L.media_desk_gold($tmp, "3333333333333333333333333333333333333333333333333333333333333333") == nil)
+$rm = run_argv(["rm", "-rf", $tmp])
+if $rm.exit_code != 0 then eprint("cleanup failed: " .. $tmp) end
+
+-- media-lock.mix (media-service.mix sends it to media desk by ssh_mix), run here on
+-- throwaway dirs with the same bindings. Astra round 2: ownership by token,
+-- one lock for both kinds, an arbiter, no half-published lock.
+$lsrc = read_file(path_join($here, "media-lock.mix"))
+$lt = env("TMPDIR", "/tmp") .. "/nightly-lock-test." .. uuid()
+mkdir($lt, {parents: true})
+fn lock($lt, $src, $op, $kind, $token, $info)
+  write_file($lt .. "/b.json", json_encode({op: $op, kind: $kind, token: $token, info: $info, d: $lt .. "/lock", arb: $lt .. "/lock.arb"}))
+  write_file($lt .. "/l.mix", "$b = json_parse(read_file(\"" .. $lt .. "/b.json\"))\n$op = $b.op\n$kind = $b.kind\n$token = $b.token\n$info = $b.info\n$d = $b.d\n$arb = $b.arb\n" .. $src .. "\n")
+  $r = run_argv(["/opt/mix/bin/mix", $lt .. "/l.mix"], {timeout: 60})
+  return if $r.exit_code == 0 then json_parse(trim($r.stdout)) else {ok: false, error: trim($r.stderr)} end
+end
+fn epinfo($tok) = {kind: "episode", holder: "episode", run: "2026-11-30", token: $tok, until: floor(time()) + 3600}
+fn shipinfo($tok) = {kind: "ship", holder: "ship", by: "gold_ship x", token: $tok, until: floor(time()) + 3600}
+$fails = $fails + check("lock: episode take", lock($lt, $lsrc, "take", "episode", "E1", epinfo("E1")).ok ?? false)
+$r = lock($lt, $lsrc, "take", "episode", "E1", epinfo("E1"))
+$fails = $fails + check("lock: same token re-enters", ($r.ok ?? false) and ($r.reentered ?? false))
+$fails = $fails + check("lock: same run name, other token refused", not (lock($lt, $lsrc, "take", "episode", "E2", epinfo("E2")).ok ?? true))
+$fails = $fails + check("lock: no token never re-enters", not (lock($lt, $lsrc, "take", "episode", "", epinfo("")).ok ?? true))
+$fails = $fails + check("lock: ship refused while an episode holds", not (lock($lt, $lsrc, "take", "ship", "E1", shipinfo("E1")).ok ?? true))
+$st = lock($lt, $lsrc, "status", "", "", {})
+$fails = $fails + check("lock: status keeps the {episode, ship} shape", ($st.episode ?? {}).token == "E1" and $st.ship == nil)
+$fails = $fails + check("lock: release episode with another token refused", not (lock($lt, $lsrc, "release", "episode", "E2", {}).ok ?? true))
+$fails = $fails + check("lock: release as the wrong kind refused", not (lock($lt, $lsrc, "release", "ship", "", {}).ok ?? true))
+$fails = $fails + check("lock: release episode with its token", lock($lt, $lsrc, "release", "episode", "E1", {}).ok ?? false)
+$fails = $fails + check("lock: ship take after release", lock($lt, $lsrc, "take", "ship", "S1", shipinfo("S1")).ok ?? false)
+$fails = $fails + check("lock: a second ship refused", not (lock($lt, $lsrc, "take", "ship", "S2", shipinfo("S2")).ok ?? true))
+$fails = $fails + check("lock: episode refused while a ship holds", not (lock($lt, $lsrc, "take", "episode", "E1", epinfo("E1")).ok ?? true))
+$fails = $fails + check("lock: another ship's token cannot release it", not (lock($lt, $lsrc, "release", "ship", "S2", {}).ok ?? true))
+$fails = $fails + check("lock: tokenless release still frees a ship (old callers)", lock($lt, $lsrc, "release", "ship", "", {}).ok ?? false)
+-- expiry
+$old = epinfo("E3")
+$old.until = floor(time()) - 5
+$x = lock($lt, $lsrc, "take", "episode", "E3", $old)
+$fails = $fails + check("lock: an expired lock is replaced", lock($lt, $lsrc, "take", "ship", "S3", shipinfo("S3")).ok ?? false)
+$x = lock($lt, $lsrc, "release", "ship", "S3", {})
+-- a lock dir with no info.json (a holder crashed inside the arbiter) is expired
+mkdir($lt .. "/lock")
+$fails = $fails + check("lock: a lock with no info is cleared", lock($lt, $lsrc, "take", "episode", "E4", epinfo("E4")).ok ?? false)
+$x = lock($lt, $lsrc, "release", "episode", "E4", {})
+-- a truncated info.json (a reset mid-write) is expired, not a wedge (GLM)
+mkdir($lt .. "/lock")
+write_file($lt .. "/lock/info.json", "{\"kind\": \"ep")
+$fails = $fails + check("lock: a truncated info.json is cleared", lock($lt, $lsrc, "take", "episode", "E5", epinfo("E5")).ok ?? false)
+$fails = $fails + check("lock: info published by rename (no temp left)", len(glob($lt .. "/lock/.info.*")) == 0 and is_file($lt .. "/lock/info.json"))
+$x = lock($lt, $lsrc, "release", "episode", "E5", {})
+-- arbiter: a fresh one blocks (bounded), a stale one is cleared
+mkdir($lt .. "/lock.arb")
+$tu = run_argv(["touch", "-d", "5 minutes ago", $lt .. "/lock.arb"])
+$fails = $fails + check("lock: a stale arbiter is cleared", ($tu.exit_code == 0) and (lock($lt, $lsrc, "take", "ship", "S4", shipinfo("S4")).ok ?? false))
+$fails = $fails + check("lock: arbiter released after each op", not is_dir($lt .. "/lock.arb"))
+-- race: 16 takers at once, episodes and ships with distinct tokens; exactly
+-- one may win, every round (the interleaving Astra round 2 described).
+$x = lock($lt, $lsrc, "release", "ship", "", {})
+$race_ok = true
+for $round in range(0, 5)
+  $jobs = []
+  for $i in range(0, 16)
+    $kind = if $i % 2 == 0 then "episode" else "ship" end
+    $tok = "R" .. to_string($round) .. "-" .. to_string($i)
+    $info = if $kind == "episode" then epinfo($tok) else shipinfo($tok) end
+    write_file($lt .. "/b" .. to_string($i) .. ".json", json_encode({op: "take", kind: $kind, token: $tok, info: $info, d: $lt .. "/lock", arb: $lt .. "/lock.arb"}))
+    write_file($lt .. "/l" .. to_string($i) .. ".mix", "$b = json_parse(read_file(\"" .. $lt .. "/b" .. to_string($i) .. ".json\"))\n$op = $b.op\n$kind = $b.kind\n$token = $b.token\n$info = $b.info\n$d = $b.d\n$arb = $b.arb\n" .. $lsrc .. "\n")
+    push($jobs, ["/opt/mix/bin/mix", $lt .. "/l" .. to_string($i) .. ".mix"])
+  end
+  $res = run_parallel($jobs, {max: 16, timeout: 60})
+  $wins = len(filter($res, fn($r) = $r.exit_code == 0 and (json_parse(trim($r.stdout)).ok ?? false)))
+  if $wins != 1 then
+    $race_ok = false
+    print("round " .. to_string($round) .. ": " .. to_string($wins) .. " winners")
+  end
+  $held = lock($lt, $lsrc, "status", "", "", {})
+  $who = $held.episode ?? $held.ship
+  $x = lock($lt, $lsrc, "release", ($who ?? {}).kind ?? "episode", ($who ?? {}).token ?? "", {})
+end
+$fails = $fails + check("lock: 16 concurrent takers, exactly one wins (5 rounds)", $race_ok)
+$rm2 = run_argv(["rm", "-rf", $lt])
+if $rm2.exit_code != 0 then eprint("cleanup failed: " .. $lt) end
+$fails = $fails + check("lock-lost and rolled-back-unlocked are urgent", (($L.notice({date: "d", result: "lock-lost"}) ?? {}).urgent ?? false) and (($L.notice({date: "d", result: "rolled-back-unlocked"}) ?? {}).urgent ?? false))
+
+-- Receipt contract: gold_ship's media desk stage records check_ok at start and end.
+$src = read_file(path_join($private.hub_root, "_bin/gold_ship.mix"))
+$d7 = split($src, "elif $stage == \"media_desk\" then")
+$block = if len($d7) > 1 then $d7[1] else "" end
+$fails = $fails + check("gold_ship media_desk start writes check_ok: false", contains($block, "started: true, check_rc: -1, check_ok: false"))
+$fails = $fails + check("gold_ship media_desk result writes check_ok from rc 0/2", contains($block, "check_ok: contains([0, 2], $after.exit_code ?? 124)"))
+
+print(if $fails == 0 then "nightly_test: all passed" else "nightly_test: " .. to_string($fails) .. " failed" end)
+exit(if $fails == 0 then 0 else 1 end)

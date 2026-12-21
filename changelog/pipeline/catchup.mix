@@ -1,0 +1,122 @@
+-- version: 0.1.0
+$config = require("changelog-config.mix")
+-- catchup.mix: PRs an episode described but could not demo live, shown in a
+-- later episode's "Catch-up from DATE" section (Mark, 2026-12-11: the 10 Dec
+-- changelog ran its demos on media desk's old gold; "option 3, catch-up section
+-- in tonight's episode"). A catch-up is a demo, not a second changelog entry:
+-- each PR is still described once, in the episode for the day it merged.
+--
+-- State in the configured hub's episode directory.
+--   {entries: [{number, from_date, reason, via, added_at, added_by}], done: [...]}
+--   via: the batch PR a folded PR landed through (it is closed, not merged,
+--   so its own merge commit is nil and gather.mix uses the batch's).
+--
+--   mix catchup.mix list
+--   mix catchup.mix add N [N...] --from YYYY-MM-DD --reason TEXT [--by WHO] [--via BATCH_PR]
+--   mix catchup.mix clear N [N...] --episode YYYY-MM-DD [--why TEXT]
+-- As a module (require): load(), pending(), add(nums, from, reason, by),
+-- clear(nums, episode, why), expire(days).
+$cli = $config.start(if basename(script_path()) == "catchup.mix" then args() else [] end)
+$HUB = $cli.data.hub_root
+$PATH = $HUB .. "/_var/episode/catchup.json"
+
+
+fn load()
+  if not is_file($PATH) then return {entries: [], done: []} end
+  $s = json_parse(read_file($PATH))
+  return {entries: $s.entries ?? [], done: $s.done ?? []}
+end
+
+fn save($s)
+  mkdir(dirname($PATH), {parents: true})
+  write_file($PATH, json_encode($s, true))
+end
+
+fn pending() = load().entries
+
+-- Adds each PR once; an existing entry keeps its first date and reason.
+fn add($nums, $from, $reason, $by, $via = nil)
+  $s = load()
+  $have = map($s.entries, fn($e) = $e.number)
+  $added = []
+  for $n in $nums
+    if not contains($have, $n) then
+      $s.entries = push_all($s.entries, [{number: $n, from_date: $from, reason: $reason, via: $via, added_at: now_iso(), added_by: $by}])
+      push($added, $n)
+    end
+  end
+  save($s)
+  return $added
+end
+
+fn push_all($l, $more)
+  $out = $l
+  for $x in $more
+    push($out, $x)
+  end
+  return $out
+end
+
+-- Moves the named entries to done, with the episode that showed (or retired) them.
+fn clear($nums, $episode, $why)
+  $s = load()
+  $keep = []
+  $gone = []
+  for $e in $s.entries
+    if contains($nums, $e.number) then
+      $d = $e
+      $d.cleared_by_episode = $episode
+      $d.cleared_at = now_iso()
+      $d.why = $why
+      push($gone, $d)
+    else
+      push($keep, $e)
+    end
+  end
+  $s.entries = $keep
+  $s.done = push_all($s.done, $gone)
+  save($s)
+  return map($gone, fn($e) = $e.number)
+end
+
+-- Entries older than DAYS go to done unshown (a change nobody could demo
+-- for a week is better told in a tutorial than carried forever).
+fn expire($days)
+  $old = []
+  for $e in load().entries
+    if time() - date_parse($e.added_at) > $days * 86400 then push($old, $e.number) end
+  end
+  if len($old) == 0 then return [] end
+  return clear($old, "", "expired after " .. to_string($days) .. " days unshown")
+end
+
+fn cli()
+  $o = getopt($cli.args, {from: {arg: true}, reason: {arg: true}, by: {arg: true}, via: {arg: true}, episode: {arg: true}, why: {arg: true}})
+  $cmd = $o.rest[0] ?? "list"
+  $nums = map(slice($o.rest, 1, len($o.rest)), fn($x) = to_number($x))
+  if len($o.errors) > 0 then
+    eprint("catchup: " .. join($o.errors, "; "))
+    exit(2)
+  end
+  if $cmd == "list" then
+    print(json_encode(load(), true))
+  elif $cmd == "add" then
+    if len($nums) == 0 or $o.opts.from == nil or $o.opts.reason == nil then
+      eprint("usage: catchup.mix add N [N...] --from YYYY-MM-DD --reason TEXT [--by WHO] [--via BATCH_PR]")
+      exit(2)
+    end
+    print("added " .. to_string(add($nums, $o.opts.from, $o.opts.reason, $o.opts.by ?? env("USER"), if $o.opts.via != nil then to_number($o.opts.via) else nil end)))
+  elif $cmd == "clear" then
+    if len($nums) == 0 or $o.opts.episode == nil then
+      eprint("usage: catchup.mix clear N [N...] --episode YYYY-MM-DD [--why TEXT]")
+      exit(2)
+    end
+    print("cleared " .. to_string(clear($nums, $o.opts.episode, $o.opts.why ?? "shown live")))
+  else
+    eprint("usage: catchup.mix list | add ... | clear ...")
+    exit(2)
+  end
+end
+
+-- The CLI runs only when this file is the entry script, never on require().
+if basename(script_path() ?? "") == "catchup.mix" then cli() end

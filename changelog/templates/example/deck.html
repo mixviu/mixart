@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MixViu changelog</title>
+<link rel="stylesheet" href="deck.css">
+</head>
+<body>
+
+<section id="brand" class="norail">
+  <div class="brand-card">
+    <div class="wordmark">Mix<span>Viu</span></div>
+    <div class="tagline">an agent-first desktop, built in Mix</div>
+    <div class="brand-bar"></div>
+    <div class="brand-date">DAILY · FRIDAY 13 NOVEMBER 2026</div>
+  </div>
+</section>
+
+<section id="topic-changelog" class="norail">
+  <div class="topic-card">
+    <div class="topic-no">PART 1</div>
+    <div class="topic-title">Changelog</div>
+    <div class="topic-sub">Twelve merges to main in the last 24 hours</div>
+  </div>
+</section>
+
+<section id="topic-demo" class="norail">
+  <div class="topic-card">
+    <div class="topic-no">PART 2</div>
+    <div class="topic-title">Live demo</div>
+    <div class="topic-sub">Markdown notes in the editor, driven over the Bus on the test desk</div>
+  </div>
+</section>
+
+<!-- 0 intro -->
+<section id="intro">
+  <div class="kicker">MixViu · daily changelog</div>
+  <h1 style="font-size:96px;margin-top:24px">Twelve merges to main<small>Friday 13 November 2026 · mixviu/mixviu</small></h1>
+  <div class="groups" data-b="1">
+    <div class="card"><h3>Compositor</h3><div class="chips"><span class="chip">#99<em>offscreen desks</em></span></div></div>
+    <div class="card"><h3>Apps</h3><div class="chips">
+      <span class="chip" data-f>#98<em>light mode</em></span><span class="chip" data-f>#100<em>editor notices</em></span>
+      <span class="chip" data-f>#102<em>DOpus selection</em></span><span class="chip">#107<em>DOpus follow-ups</em></span>
+      <span class="chip" data-f>#103<em>term rename</em></span><span class="chip" data-f>#106<em>term reflow</em></span>
+      <span class="chip" data-f>#105<em>Email dates</em></span><span class="chip" data-f>#108<em>Monitor sort</em></span>
+      <span class="chip">#113<em>protected processes</em></span></div></div>
+    <div class="card"><h3>Build &amp; test</h3><div class="chips"><span class="chip">#96<em>flaky retry</em></span><span class="chip">#97<em>test isolation</em></span></div></div>
+  </div>
+  <div class="row" style="margin-top:44px;gap:90px" data-b="1">
+    <div class="stat">115<small>files changed</small></div>
+    <div class="stat ok">+4,317<small>lines added</small></div>
+    <div class="stat bad">−589<small>lines removed</small></div>
+    <div class="legend" data-b="2" style="align-self:center"><i></i>found by a tutorial take on the test desk</div>
+  </div>
+</section>
+
+<!-- 1 viud offscreen -->
+<section id="s99">
+  <div class="kicker"><span class="pr">#99</span>Compositor · viud</div>
+  <h1>Desks render even when you're not looking</h1>
+  <div class="card before" data-b="0" data-until="0" style="margin-top:30px">
+    <h3>Before</h3>
+    <div class="flow">
+      <div class="node"><b>console</b>VT1 on screen</div><div class="arrow">→</div>
+      <div class="node r"><b>desk on VT4</b>viud waits for the console</div><div class="arrow">→</div>
+      <div class="node r">no socket</div><div class="node r">no clients</div><div class="node r">not on the Bus</div>
+    </div>
+  </div>
+  <div class="card after" data-b="1" data-until="1" style="margin-top:30px">
+    <h3>After</h3>
+    <div class="flow">
+      <div class="node a"><b>inactive start</b>offscreen GLES<br><span class="mono acc">3840×2160</span></div>
+      <div class="arrow">→<small>activate</small></div>
+      <div class="node g"><b>on screen</b>attach KMS<br>same renderer</div>
+      <div class="arrow">→<small>switch away</small></div>
+      <div class="node a"><b>paused</b>back to offscreen<br>windows kept</div>
+    </div>
+    <p class="caption">Socket, clients and <span class="mono">comp.*</span> on the Bus from the first second. <span class="mono">MIX_VIUD_OFFSCREEN_SIZE</span> overrides the size.</p>
+  </div>
+  <div data-b="2" style="position:absolute;left:440px;right:440px;top:222px">
+    <div class="shot"><img src="assets/offscreen.png"></div>
+    <p class="caption" style="text-align:center">primary_desk, captured while the console showed VT1</p>
+  </div>
+</section>
+
+<!-- 2 light mode -->
+<section id="s98">
+  <div class="kicker"><span class="pr">#98</span>Apps · Preferences</div>
+  <h1>Light mode repaints the whole window</h1>
+  <div class="row">
+    <div class="col" style="flex:1.25">
+      <div class="shot"><img src="assets/light-before.png">
+        <div class="callout" style="left:1%;top:11%;width:98%;height:88%"></div>
+        <div class="note" style="left:40%;top:52%">body stays dark</div>
+      </div>
+      <p class="caption">Before: Light selected, title band light, body still dark.</p>
+    </div>
+    <div class="col">
+      <div class="card" data-b="1">
+        <h3>Cause</h3>
+        <pre style="font-size:23px;padding:18px 22px"><span class="v">look_refresh_key</span> = {
+  readiness, density, roundness
+}  <span class="c">-- no colours</span></pre>
+        <div class="flow" style="margin-top:18px">
+          <div class="node y" style="font-size:24px">mode changes</div><div class="arrow">→</div>
+          <div class="node r" style="font-size:24px">key unchanged</div><div class="arrow">→</div>
+          <div class="node r" style="font-size:24px">cached dark palette</div>
+        </div>
+      </div>
+      <div class="card after" data-b="2" style="margin-top:26px">
+        <h3>Fix</h3>
+        <ul class="list g" style="font-size:27px">
+          <li>No cache: derive the palette from the installed theme each frame</li>
+          <li>Search placeholder readable</li>
+          <li>Panel icons get a foreground for the panel's dark background</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 ced -->
+<section id="s100">
+  <div class="kicker"><span class="pr">#100</span>Apps · the editor (ced)</div>
+  <h1>No more stale failure notices</h1>
+  <div class="row">
+    <div class="col" style="flex:1.15">
+      <div class="shot"><img src="assets/ced-before.png">
+        <div class="callout" style="left:0.5%;top:93.5%;width:99%;height:5.5%"></div>
+        <div class="note" style="left:30%;top:84%">JOB_FAILED … Cannot list compositor windows</div>
+      </div>
+      <p class="caption">Before: a failed activation notice for the whole session, overlapping the status fields.</p>
+    </div>
+    <div class="col">
+      <div class="card" data-b="1">
+        <h3>What happened</h3>
+        <div class="flow" style="flex-wrap:wrap;row-gap:14px">
+          <div class="node" style="font-size:24px"><span class="mono">ced.show</span></div><div class="arrow">→</div>
+          <div class="node r" style="font-size:24px">compositor not<br>registered yet</div><div class="arrow">→</div>
+          <div class="node r" style="font-size:24px">raise · notice stuck</div>
+        </div>
+        <pre style="margin-top:22px;font-size:23px;padding:18px 22px"><span class="c">-- ced, term, prefs and window.mix now share:</span>
+rc 0  {shown: <span class="k">false</span>,
+       reason: <span class="s">"compositor_unavailable"</span>}</pre>
+      </div>
+      <div class="card after" data-b="2" style="margin-top:26px">
+        <h3>And</h3>
+        <ul class="list g" style="font-size:27px">
+          <li>A later request activates normally, no sleeps or polling</li>
+          <li>Shared status bar lays out fields without overlap</li>
+          <li>Notices clear when their job finishes</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 dopus -->
+<section id="s102">
+  <div class="kicker"><span class="pr">#102</span><span class="pr">#107</span>Apps · DOpus</div>
+  <h1>The info line tells you what you selected</h1>
+  <div class="row">
+    <div class="col" style="flex:1.1">
+      <div class="shot"><img src="assets/dopus-before.png">
+        <div class="callout" style="left:22%;top:0%;width:56%;height:4.2%"></div>
+        <div class="note" style="left:30%;top:6%">path repeated in the title</div>
+        <div class="callout" style="left:0%;top:95.4%;width:30%;height:4.4%"></div>
+        <div class="note" style="left:2%;top:86%">"Select a file or folder", with beach.jpg selected</div>
+      </div>
+    </div>
+    <div class="col">
+      <div data-b="1">
+        <div class="mock"><div class="t">title</div><b>MixViu DOpus</b></div>
+        <div class="mock" style="margin-top:14px"><div class="t">one item</div>beach.jpg · JPEG image · 21 B</div>
+        <div class="mock" style="margin-top:14px"><div class="t">several</div>3 selected · 70 B</div>
+        <div class="mock" style="margin-top:14px"><div class="t">with folders or links</div>4 selected · 92 B <span class="warn">known sizes</span></div>
+        <p class="caption">New agent actions: <span class="tag">nav.pane-left</span> <span class="tag">nav.pane-right</span></p>
+      </div>
+      <div class="card" data-b="2" style="margin-top:22px;padding:20px 26px">
+        <h3><span class="pr v" style="font-size:20px">#107</span> review follow-ups</h3>
+        <ul class="list" style="font-size:25px">
+          <li>Symlinks don't add link lengths to totals</li>
+          <li><span class="mono">.bashrc</span> and <span class="mono">trailing.</span> have no extension</li>
+          <li>Selection held as a map · 2,000-row select-all bench</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 term rename -->
+<section id="s103">
+  <div class="kicker"><span class="pr">#103</span>Apps · terminal</div>
+  <h1>The Mix terminal is now just <span class="acc mono">term</span></h1>
+  <div class="row" style="margin-top:20px">
+    <div class="card before col">
+      <h3>Before</h3>
+      <div class="big">Launcher registered one Bus service,<br>help described another.</div>
+      <div class="flow" style="margin-top:26px">
+        <div class="node r mono" style="font-size:26px">service term-mix</div>
+        <div class="arrow bad">≠</div>
+        <div class="node mono" style="font-size:26px">help: term.*</div>
+      </div>
+      <p class="caption">Rust original: also called "term"</p>
+    </div>
+    <div class="card after col" data-b="1">
+      <h3>After · one name everywhere</h3>
+      <ul class="list g" style="font-size:28px">
+        <li>Bus service <span class="tag">term</span>, commands <span class="tag">term.*</span></li>
+        <li>Launcher <span class="tag">/opt/mix/bin/term</span></li>
+        <li>App id <span class="tag">mixviu.term</span>, title <b>Term</b></li>
+        <li>Rust reference renamed <span class="tag">term-rs</span> (frozen)</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 6 term reflow -->
+<section id="s106">
+  <div class="kicker"><span class="pr">#106</span>Apps · terminal</div>
+  <h1>Splitting a pane no longer throws lines away</h1>
+  <div class="row" style="margin-top:10px">
+    <div class="col">
+      <div class="term">
+        <h4>wide pane</h4>
+        <span class="row">$ echo "short line"</span>
+        <span class="row">short line</span>
+        <span class="row">$ cat notes.txt</span>
+        <span class="row">a long line that wraps</span>
+        <span class="row"><span class="cur">$</span></span>
+        <span class="row blank">·</span><span class="row blank">·</span><span class="row blank">·</span>
+      </div>
+    </div>
+    <div class="arrow" style="align-self:center;font-size:56px">→</div>
+    <div class="col" data-b="0" data-until="0">
+      <div class="term" style="border-color:var(--red)">
+        <h4 class="bad">split · before</h4>
+        <span class="row hist">$ echo "short line"</span>
+        <span class="row">short line</span>
+        <span class="row">$ cat notes.txt</span>
+        <span class="row">a long line</span>
+        <span class="row">that wraps</span>
+        <span class="row"><span class="cur">$</span></span>
+        <span class="row blank">·</span><span class="row blank">·</span>
+      </div>
+      <p class="caption"><span class="bad">First line pushed into history</span> while blank rows stay below.</p>
+    </div>
+    <div class="col" data-b="1">
+      <div class="term" style="border-color:var(--green)">
+        <h4 class="ok">split · after</h4>
+        <span class="row">$ echo "short line"</span>
+        <span class="row">short line</span>
+        <span class="row">$ cat notes.txt</span>
+        <span class="row">a long line</span>
+        <span class="row">that wraps</span>
+        <span class="row"><span class="cur">$</span></span>
+        <span class="row blank">·</span><span class="row blank">·</span>
+      </div>
+      <p class="caption"><span class="ok">Spare rows used first.</span> History only when the screen is full.</p>
+    </div>
+  </div>
+  <p class="caption" data-b="1" style="margin-top:22px">Fix in vendored Rio <span class="mono">grid/resize.rs</span>, marked <span class="mono">MIXVIU LOCAL PATCH (#106)</span> · also fixes the cursor after a displaced wide character</p>
+</section>
+
+<!-- 7 email -->
+<section id="s105">
+  <div class="kicker"><span class="pr">#105</span>Apps · Email</div>
+  <h1>One clock for every date you read</h1>
+  <div class="row">
+    <div class="col">
+      <div class="mock"><div class="t">message list · local time</div>
+        <div style="display:flex;justify-content:space-between"><span>Weekly report <span class="mut">· team@example.com</span></span><b>13 Nov 18:12</b></div></div>
+      <div class="mock" style="margin-top:16px" data-b="0" data-until="0"><div class="t">reader · before</div>
+        <div style="display:flex;justify-content:space-between"><span>Date</span><b class="bad">13 Nov 08:12 UTC</b></div></div>
+      <div class="mock" style="margin-top:16px;border-color:var(--green)" data-b="1"><div class="t">reader · after</div>
+        <div style="display:flex;justify-content:space-between"><span>Date</span><b class="ok">13 Nov 18:12</b></div></div>
+      <p class="caption" data-b="0" data-until="0">Same message, ten hours apart on the Gold Coast (UTC+10).</p>
+      <p class="caption" data-b="1">Reader, reply, forward, print and PIM dates share one local-date helper. Protocol timestamps and the outgoing <span class="mono">Date:</span> header stay UTC.</p>
+    </div>
+    <div class="col" data-b="2">
+      <div class="card">
+        <h3>Date column width</h3>
+        <div class="flow">
+          <div class="node r" style="font-size:24px">guessed from<br>4 samples</div><div class="arrow">→</div>
+          <div class="node g" style="font-size:24px">measured values<br>in both fonts</div>
+        </div>
+        <div class="mock" style="margin-top:20px"><span class="mono">13 Nov 20…</span> <span class="bad">truncated</span></div>
+        <div class="mock" style="margin-top:12px"><span class="mono">13 Nov 2026 18:12</span> <span class="ok">fits</span></div>
+        <p class="caption">Cached per column by content hash, scale and font: unchanged frames do no width layout.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 monitor sort -->
+<section id="s108">
+  <div class="kicker"><span class="pr">#108</span>Apps · Monitor</div>
+  <h1>Sort means what the arrow says</h1>
+  <div class="row">
+    <div class="col" style="flex:1.2">
+      <div class="shot"><pre class="term" aria-label="Example Monitor process list" style="background:#202020;color:#eee;padding:1.2em;margin:0;line-height:1.6">Monitor · This node
+
+NAME        PID  CPU ↑  MEMORY
+mix         412   0.0%  18 MiB
+viu         530   0.4%  33 MiB
+viud        227   1.2%  72 MiB</pre>
+        <p class="caption">CPU ↑ puts the busiest process last.</p>
+      </div>
+    </div>
+    <div class="col" data-b="1">
+      <div class="card after">
+        <h3>Sort</h3>
+        <div class="big"><span class="mono">reverse: true</span> = descending <span class="acc">↓</span><br><span class="mut" style="font-size:27px">Name · PID · User · CPU · Memory · Disk</span></div>
+        <p class="caption">Header clicks and Bus calls share one transition. Tree view keeps parents first.</p>
+      </div>
+      <div class="card after" style="margin-top:22px">
+        <h3>End task refused for</h3>
+        <ul class="list g" style="font-size:27px">
+          <li>PID 1</li><li>Monitor and its ancestors</li><li>Other users' processes (unless root)</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 protected -->
+<section id="s113">
+  <div class="kicker"><span class="pr">#113</span>Apps · Monitor</div>
+  <h1>Session services are protected</h1>
+  <div class="row">
+    <div class="col" data-b="0" data-until="0">
+      <div class="card">
+        <h3>primary_desk process tree</h3>
+        <div class="tree">
+<div>systemd <span class="mut">(1)</span></div>
+<div>├─ <span class="p">viud@4.service</span><span class="shield">PROTECTED</span></div>
+<div>├─ <span class="p">noded@4.service</span><span class="shield">PROTECTED</span></div>
+<div>├─ <span class="p">mixd@4.service</span><span class="shield">PROTECTED</span></div>
+<div>└─ apps@4.service</div>
+<div>&nbsp;&nbsp;&nbsp;├─ <span class="ok">term</span><span class="allow">END TASK OK</span></div>
+<div>&nbsp;&nbsp;&nbsp;└─ <span class="ok">ced</span><span class="allow">END TASK OK</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="col" data-b="1" data-until="1" style="flex:1.6">
+<pre><span class="k">fn</span> <span class="f">protected</span>($pid)
+<span class="hl">  <span class="k">if</span> parent_pid($pid)!=<span class="v">1</span> <span class="k">then return false end</span></span>
+  <span class="k">for</span> $line <span class="k">in</span> split(read_file(<span class="s">".../cgroup"</span>), <span class="s">"\n"</span>)
+<span class="hl">    $unit=re_find($line, <span class="s">"([^/@:]+)@([0-9]+)\\.service$"</span>)</span>
+<span class="hl">    <span class="k">if</span> $unit.name!=<span class="s">"apps"</span> <span class="k">and</span> ($session==<span class="k">nil</span> <span class="k">or</span> $unit.n==$session)</span>
+      <span class="k">then return true end</span>
+  <span class="k">end</span>
+  <span class="k">return false</span>
+<span class="k">end</span></pre>
+      <p class="caption">apps/monitor/signal-policy.mix (condensed) · unknown desk ⇒ protect every session unit, never none</p>
+    </div>
+    <div class="col" data-b="2" data-until="9" style="flex:1.6">
+      <div class="flow" style="gap:14px">
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="node" style="font-size:24px">End task button</div>
+          <div class="node" style="font-size:24px">Process menu</div>
+          <div class="node" style="font-size:24px">Shortcut</div>
+          <div class="node mono" style="font-size:24px">monitor.signal</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="node a" style="font-size:26px"><b>admission</b>fresh from /proc<br>at signal time</div>
+        <div class="arrow">→</div>
+        <div class="node y" style="font-size:26px"><b>refused</b><span class="mono">rc 10 PROTECTED</span><br><span style="font-size:21px">+ how to restart the desk</span></div>
+      </div>
+      <p class="caption" style="margin-top:26px">No confirmation override: input origin isn't authenticated yet.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 10 tests -->
+<section id="s96">
+  <div class="kicker"><span class="pr b">#96</span><span class="pr b">#97</span>Build &amp; test</div>
+  <h1>A merge gate you can trust</h1>
+  <div class="row">
+    <div class="col">
+      <div class="card">
+        <h3>Test pool · 8 binaries at once</h3>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
+          <div class="node g" style="font-size:22px">viud ✓</div><div class="node g" style="font-size:22px">toolkit ✓</div><div class="node g" style="font-size:22px">design ✓</div><div class="node g" style="font-size:22px">settingsd ✓</div>
+          <div class="node g" style="font-size:22px">decor ✓</div><div class="node r" style="font-size:22px">lib-mix ✗</div><div class="node g" style="font-size:22px">lib-viu ✓</div><div class="node g" style="font-size:22px">maild ✓</div>
+        </div>
+        <p class="caption">A timing race in an unrelated test turns the whole gate red. About nine extra gates today.</p>
+      </div>
+      <div class="card" data-b="2" style="margin-top:22px">
+        <h3><span class="pr b" style="font-size:20px">#97</span> first fix from the flake ledger</h3>
+        <div class="big" style="font-size:28px">A send-deadline test saw a Ctrl-C flag another test set on purpose. It now holds <span class="mono acc">interrupt::TEST_LOCK</span>.</div>
+      </div>
+    </div>
+    <div class="col" data-b="1">
+      <div class="card after">
+        <h3>Retry, with rules</h3>
+        <ul class="list g" style="font-size:27px">
+          <li>Merge gate only; post-merge and nightly runs stay strict</li>
+          <li>Exactly one binary failed, nothing else</li>
+          <li>Re-run once, alone; pass is recorded <span class="mono warn">FLAKY</span></li>
+          <li>Never for a package the change touches</li>
+          <li>Gold still needs a clean run</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 outro -->
+<section id="outro">
+  <div class="kicker">What's next</div>
+  <h1>In gold, and in the queue</h1>
+  <div class="row">
+    <div class="card col">
+      <h3>Gold on the test desks</h3>
+      <div class="stat">6 <span class="mut" style="font-size:40px">of 12</span><small>already in gold</small></div>
+      <p class="caption">#96 #97 #98 #99 #100 #102 · the other six ship with the next gold build.</p>
+    </div>
+    <div class="card col" style="flex:1.7">
+      <h3>In the merge queue</h3>
+      <ul class="list" style="font-size:28px">
+        <li><span class="mono acc">#101</span> screen recording as a compositor Bus command</li>
+        <li><span class="mono acc">#104</span> per-app light and dark mode</li>
+        <li><span class="mono acc">#111</span> safe upgrades of scene copies</li>
+        <li><span class="mono acc">#115</span> Preferences drives the real panel</li>
+        <li><span class="mono acc">#114 #116</span> two more flake fixes</li>
+      </ul>
+    </div>
+  </div>
+  <div data-b="1" style="text-align:center;margin-top:60px;font-size:40px;color:var(--muted)">Next: a live demo</div>
+</section>
+
+<div class="rail" id="rail"></div>
+
+<script>
+window.DECK = {
+  brand: "MIXVIU · CHANGELOG · 13 NOV 2026",
+  rail: [["s96","#96"],["s97","#97"],["s98","#98"],["s100","#100"],["s102","#102"],["s99","#99"],["s103","#103"],["s105","#105"],["s107","#107"],["s108","#108"],["s106","#106"],["s113","#113"]].map(([key,label])=>({key,label})),
+  covers: {s99:["s99"],s98:["s98"],s100:["s100"],s102:["s102","s107"],s103:["s103"],s106:["s106"],s105:["s105"],s108:["s108"],s113:["s113"],s96:["s96","s97"]},
+  seq: ["brand","topic-changelog","intro","s99","s98","s100","s102","s103","s106","s105","s108","s113","s96","outro","topic-demo"]
+};
+</script>
+<script src="deck.js"></script>
+</body>
+</html>

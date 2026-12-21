@@ -1,0 +1,32 @@
+-- Demo: Mix's date builtins after the chrono-to-time move (mixviu #183, gold
+-- 1b648d01), typed into Term on primary desk. Read-only: nothing is written.
+-- The expected answers are the ones the migration tests pin
+-- (libraries/mix/src/builtins.rs date_format/date_parse_migration_contract).
+{
+  id: "mix-dates",
+  title: "Mix dates on the new time library",
+  covers: ["libraries/datetime", "libraries/mix", "engines/mix", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 120,
+  setup: [["term", "term.tab.new", {title: "dates"}]],
+  steps: [
+    {id: "intro", say: "Mix's date functions now run on a different library underneath. The job was to change nothing you can see. Let's check, in the terminal on the local desk.",
+      do: [], hold: 0.6},
+    {id: "format", say: "Format a fixed moment in U T C, with day and month names, day of the year and a twelve-hour clock. Same text as the old library gave.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(date_format(1700000000, \"%A %a %B %b %j %I:%M %p\", {utc: true}))\n"}]], hold: 1.5},
+    {id: "parse", say: "Parsing: a leap day, a time with a plus ten offset, and a leap second. Each comes back as the same Unix timestamp as before.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(date_parse(\"2024-02-29\"))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(date_parse(\"1970-01-01T10:00:00+10:00\"))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(date_parse(\"2016-12-31T23:59:60Z\"))\n"}]], hold: 1.8},
+    {id: "range", say: "The range didn't shrink either. Years past nine nine nine nine still work, both ways.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(date_parse(\"+10000-01-01\"))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(date_format(253402300800, \"%Y-%m-%d\", {utc: true}))\n"}]], hold: 1.5},
+    {id: "local", say: "Local time still finds the desk's zone offset, and relative times still read naturally.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(date_format(time(), \"%A %e %B %Y, %H:%M %:z\"))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(relative_time(time() - 7200))\n"}]], hold: 1.5},
+    {id: "outro", say: "Same answers, one less unmaintained dependency in the login shell.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.execute", {id: "tab.close"}]]
+}

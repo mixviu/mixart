@@ -1,0 +1,100 @@
+/* MixViu episode deck: shared styles. Slides are 1600x900 CSS px rendered at 2.4x = 3840x2160. */
+:root{
+  --bg:#0d1117; --bg2:#121821; --panel:#161d27; --line:#26303d; --text:#e8edf3; --muted:#8d99a8;
+  --accent:#3cc8d8; --accent2:#7aa7ff; --red:#f2706b; --green:#5ad18a; --amber:#f0b45a; --violet:#b48cff;
+  --sans:"Fira Sans","DejaVu Sans",sans-serif; --mono:"FiraCode Nerd Font Mono","DejaVu Sans Mono",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100vh;overflow:hidden;background:var(--bg);color:var(--text);font-family:var(--sans)}
+body{background:radial-gradient(1200px 700px at 85% -10%,#173048 0%,transparent 60%),radial-gradient(900px 600px at -10% 110%,#1a2433 0%,transparent 60%),var(--bg)}
+section{display:none;position:absolute;inset:0;padding:72px 96px 120px}
+section.on{display:block}
+[data-b]{transition:none}
+.hide{opacity:0}
+.dim{opacity:.28}
+/* chrome */
+.kicker{display:flex;gap:16px;align-items:center;font-size:26px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+.pr{font-family:var(--mono);font-size:26px;color:var(--bg);background:var(--accent);padding:4px 14px;border-radius:8px;letter-spacing:0;text-transform:none;font-weight:600}
+.pr.b{background:var(--accent2)} .pr.v{background:var(--violet)} .pr.a{background:var(--amber)}
+h1{font-size:68px;font-weight:600;line-height:1.08;margin:18px 0 28px;letter-spacing:-.01em}
+h1 small{display:block;font-size:30px;color:var(--muted);font-weight:400;margin-top:10px;letter-spacing:0}
+.rail{position:absolute;left:96px;right:96px;bottom:44px;display:flex;gap:10px;align-items:center}
+.rail span{font-family:var(--mono);font-size:19px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:3px 9px;background:#0f151d}
+.rail span.cur{color:var(--bg);background:var(--accent);border-color:var(--accent);font-weight:700}
+.rail span.done{color:#c9d3df;border-color:#3a4656}
+.rail .brand{margin-left:auto;border:0;background:none;color:var(--muted);font-family:var(--sans);font-size:20px;letter-spacing:.06em}
+/* layout bits */
+.row{display:flex;gap:40px;align-items:stretch}
+.col{flex:1;min-width:0;display:flex;flex-direction:column}
+/* Equal card bottoms per row (Mark, 2026-11-23): the last card of each column
+   grows to the row height; spacing between cards stays as authored. */
+.row>.col>.card:last-child{flex:1}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:28px 32px}
+.card h3{font-size:24px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:500;margin-bottom:16px}
+.before h3{color:var(--red)} .after h3{color:var(--green)}
+.before{border-color:#5a2b2b} .after{border-color:#24513a}
+.big{font-size:34px;line-height:1.35}
+.list{list-style:none;font-size:31px;line-height:1.4}
+.list li{padding:10px 0 10px 44px;position:relative}
+/* The dot centres on the first line: li padding-top 10px + half of line-height 1.4.
+   !important because nightly decks copy a fixed `.list.sm li::before{top:12px}`. */
+.list li::before{content:"";position:absolute;left:6px;top:calc(10px + .7em) !important;transform:translateY(-50%);width:16px;height:16px;border-radius:50%;background:var(--accent)}
+.list.g li::before{background:var(--green)} .list.r li::before{background:var(--red)}
+code,.mono{font-family:var(--mono)}
+.tag{display:inline-block;font-family:var(--mono);font-size:24px;padding:3px 12px;border-radius:8px;background:#0e141c;border:1px solid var(--line);color:#cfe3ff}
+.ok{color:var(--green)} .bad{color:var(--red)} .warn{color:var(--amber)} .acc{color:var(--accent)} .mut{color:var(--muted)}
+.shot{position:relative;border-radius:14px;overflow:hidden;border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.shot img{display:block;width:100%}
+.callout{position:absolute;border:4px solid var(--red);border-radius:12px;box-shadow:0 0 0 9999px rgba(5,8,12,.35)}
+.note{position:absolute;background:var(--red);color:#1a0b0b;font-size:26px;font-weight:600;padding:8px 16px;border-radius:10px;white-space:nowrap}
+.caption{font-size:26px;color:var(--muted);margin-top:16px}
+/* flow diagrams */
+.flow{display:flex;align-items:center;gap:18px;flex-wrap:nowrap}
+.node{background:var(--bg2);border:2px solid var(--line);border-radius:14px;padding:18px 22px;font-size:28px;line-height:1.25;text-align:center}
+.node b{display:block;font-size:20px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:500;margin-bottom:6px}
+.node.r{border-color:var(--red)} .node.g{border-color:var(--green)} .node.a{border-color:var(--accent)} .node.y{border-color:var(--amber)}
+.arrow{font-size:40px;color:var(--muted)}
+.arrow small{display:block;font-size:18px;text-align:center;margin-top:-6px}
+/* code */
+pre{font-family:var(--mono);font-size:25px;line-height:1.5;background:#0b1016;border:1px solid var(--line);border-radius:16px;padding:26px 30px;white-space:pre;overflow:hidden;color:#cdd6e0}
+pre .k{color:#ff8fa3} .f{color:#7fd4ff} pre .s{color:#a5e07a} pre .c{color:#6b7787} pre .v{color:#f6c177}
+pre .hl{background:rgba(60,200,216,.14);display:inline-block;width:100%;border-left:4px solid var(--accent);margin-left:-30px;padding-left:26px}
+/* term grid */
+.term{font-family:var(--mono);font-size:26px;line-height:1.45;background:#0b1016;border:1px solid var(--line);border-radius:14px;padding:18px 22px}
+.term .row{display:block;gap:0;white-space:pre;height:38px}
+.term .hist{color:#5d6876;text-decoration:line-through}
+.term .blank{color:#2a3442}
+.term .cur{background:var(--accent);color:var(--bg)}
+.term h4{font-family:var(--sans);font-size:20px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px;font-weight:500}
+/* tree */
+.tree{font-family:var(--mono);font-size:29px;line-height:1.75}
+.tree .p{color:var(--amber)} .tree .ok{color:var(--green)}
+.shield{display:inline-block;font-family:var(--sans);font-size:20px;font-weight:700;color:#1a1300;background:var(--amber);border-radius:6px;padding:1px 10px;margin-left:12px;vertical-align:middle}
+.allow{display:inline-block;font-family:var(--sans);font-size:20px;font-weight:700;color:#06210f;background:var(--green);border-radius:6px;padding:1px 10px;margin-left:12px;vertical-align:middle}
+/* intro */
+.groups{display:grid;grid-template-columns:1fr 2.6fr 1.2fr;gap:28px;margin-top:20px}
+.groups .card{padding:24px 26px}
+.chips{display:flex;flex-wrap:wrap;gap:12px}
+/* Bare PR chips wrap in rows even where a deck stacks captioned chips. */
+.groups5 .chips:not(:has(em)){flex-direction:row;flex-wrap:wrap}
+.chip{font-family:var(--mono);font-size:24px;padding:8px 14px;border-radius:10px;background:#0e141c;border:1px solid var(--line)}
+.chip em{font-style:normal;font-family:var(--sans);color:var(--muted);font-size:21px;margin-left:8px}
+.chip.found{border-color:var(--amber);box-shadow:0 0 0 2px rgba(240,180,90,.35) inset}
+.stat{font-size:76px;font-weight:600;letter-spacing:-.02em}
+.stat small{display:block;font-size:22px;color:var(--muted);font-weight:400;letter-spacing:.06em;text-transform:uppercase}
+.mock{background:#1d2229;border:1px solid #333c48;border-radius:12px;font-size:27px;padding:14px 20px;font-family:var(--sans)}
+.mock .t{color:var(--muted);font-size:20px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px}
+.legend{display:inline-flex;align-items:center;gap:10px;font-size:22px;color:var(--muted);margin-left:24px}
+.legend i{display:inline-block;width:22px;height:22px;border-radius:6px;border:2px solid var(--amber)}
+
+/* brand intro and topic intro cards (template scenes) */
+.brand-card{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;height:100%;padding-bottom:40px}
+.wordmark{font-size:150px;font-weight:700;letter-spacing:-.03em;line-height:1}
+.wordmark span{color:var(--accent)}
+.tagline{font-size:40px;color:var(--muted);margin-top:22px}
+.brand-bar{width:220px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--accent),var(--accent2));margin:34px 0 0}
+.brand-date{font-family:var(--mono);font-size:30px;color:var(--text);margin-top:28px;letter-spacing:.04em}
+.topic-card{display:flex;flex-direction:column;justify-content:center;height:100%;padding-bottom:40px}
+.topic-no{font-family:var(--mono);font-size:34px;color:var(--accent);letter-spacing:.1em}
+.topic-title{font-size:120px;font-weight:700;letter-spacing:-.02em;line-height:1.05;margin-top:10px}
+.topic-sub{font-size:38px;color:var(--muted);margin-top:22px;max-width:1200px;line-height:1.3}

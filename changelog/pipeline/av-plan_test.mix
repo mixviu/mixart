@@ -1,0 +1,26 @@
+#!/usr/bin/env mix
+-- version: 0.1.0
+$lib = require("av-plan.mix")
+$webm = json_parse('{"container":"webm","duration":4,"frames":120,"tracks":[{"codec":"V_AV1","width":3840,"height":2160},{"codec":"A_OPUS","sample_rate":48000,"channels":2}]}')
+$mp4 = json_parse('{"container":"mp4","duration":4,"frames":120,"tracks":[{"codec":"V_MPEG4/ISO/AVC","width":3840,"height":2160},{"codec":"A_AAC","sample_rate":48000,"channels":2}]}')
+
+fn reject_probe($probe, $kind, $codec)
+  try
+    $lib.verify_probe($probe, 4, $kind)
+  catch $err
+    if not contains(to_string($err), $codec) then raise("TEST", "unexpected probe error: " .. to_string($err)) end
+    return
+  end
+  raise("TEST", $kind .. " accepted a wrong codec")
+end
+
+$lib.verify_probe($webm, 4)
+$lib.verify_probe($webm, 4, "webm")
+$lib.verify_probe($mp4, 4, "mp4")
+reject_probe($webm, "mp4", "V_MPEG4/ISO/AVC")
+reject_probe($mp4, "webm", "V_AV1")
+$webm.tracks[1].codec = "A_AAC"
+$mp4.tracks[1].codec = "A_OPUS"
+reject_probe($webm, "webm", "A_OPUS")
+reject_probe($mp4, "mp4", "A_AAC")
+print("av-plan_test: all passed")

@@ -1,0 +1,361 @@
+-- version: 0.1.0
+-- The hub runs this after a late batch lands and on the hourly fallback.
+-- A dry run can reconstruct a pre-feature incident from its nightly receipt.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$B = require("batch_episode.mix")
+$D4 = require("batch-primary-desk.mix")
+$G = require("nightly_gold.mix")
+$L = require("nightly_lib.mix")
+$D7 = require(path_join($private.hub_root, $private.hub_policy_lib))
+$mix = "/opt/mix/bin/mix"
+$hub = $private.hub_root
+$repo = $private.source_root
+$o = getopt($cli.args, {"dry-run": {}, pr: {arg: true}, help: {short: "h"}})
+if $o.opts.help then
+  print("usage: mix catchup_batch.mix [--dry-run] [--pr NUMBER]")
+  exit(0)
+end
+if len($o.errors) > 0 or len($o.rest) > 0 or ($o.opts.pr != nil and not re_match($o.opts.pr, "^[1-9][0-9]*$")) then
+  raise("USAGE", "catchup_batch.mix [--dry-run] [--pr NUMBER]")
+end
+$dry = $o.opts["dry-run"] ?? false
+$only = to_number($o.opts.pr ?? "0")
+
+fn retry($pr)
+  return $mix .. " " .. path_join(dirname(script_path()), "catchup_batch.mix") .. (if $pr != nil then " --pr " .. to_string($pr) else "" end)
+end
+
+fn notify_failure($stage, $detail, $rerun, $pr)
+  $message = $stage .. ": " .. $detail .. (if $manual_retry != nil then "\nManual command: " else "\nRerun: " end) .. $rerun
+  eprint($message)
+  if not $dry then
+    $primary_desk = starts_with($stage, "primary_desk #")
+    $send = true
+    if not $primary_desk then
+      try
+        $send = $B.latch_notice($hub, $pr, $stage, $detail)
+      catch $err
+        eprint("catch-up could not save notice state: " .. to_string($err))
+      end
+    end
+    if not $send then return true end
+    $r = run_argv([$mix, path_join($hub, "_bin/notify.mix"), "--urgent", "Late batch catch-up failed", $message], {timeout: 60})
+    if not $r.ok then
+      eprint("catch-up notification failed: " .. trim($r.stderr ?? ""))
+      if not $primary_desk then
+        try
+          $B.unlatch_notice($hub, $pr, $stage, $detail)
+        catch $err
+          eprint("catch-up could not reset notice state: " .. to_string($err))
+        end
+      end
+    end
+    return $r.ok
+  end
+  return true
+end
+
+fn retry_mode($state, $desk, $previous)
+  -- gold_ship replaces each desk subrecord. Keep the budget beside the
+  -- per-SHA receipt so a crash or another rollback cannot reset it.
+  $used = $B.load($state .. ".catchup-retries")[$desk] == true
+  return $G.rollback_retry($previous, $used)
+end
+
+fn reserve_retry($state, $desk)
+  $path = $state .. ".catchup-retries"
+  $budget = $B.load($path)
+  $budget[$desk] = true
+  $B.save($path, $budget)
+end
+
+fn retry_exhausted($ship, $desk)
+  global $manual_retry
+  $manual_retry = join(concat($ship, [$desk, "--worker", "any"]), " ")
+  raise("GOLD", $desk .. " rolled back after its one automatic retry; investigate before shipping manually")
+end
+
+fn run_stage($argv, $timeout, $log, $env)
+  $cmd = join($argv, " ")
+  append_file($log, "\n" .. $cmd .. "\n")
+  $r = run_argv($argv, {timeout: $timeout, max_output: 8000000, env: $env})
+  $out = trim(($r.stdout ?? "") .. "\n" .. ($r.stderr ?? ""))
+  append_file($log, $out .. "\n")
+  return {ok: $r.ok, detail: "rc " .. to_string($r.exit_code ?? 124) .. " (" .. $log .. ")\n" .. $cmd .. "\n" .. substr($out, max(0, len($out) - 450), 450)}
+end
+
+fn must_stage($argv, $timeout, $log)
+  $r = run_stage($argv, $timeout, $log, {MIXVIU_CBC_ANY_SKIP: $private.skip_worker})
+  if not $r.ok then raise("STAGE", $r.detail) end
+end
+
+fn stage_desk($ship, $desk, $state, $log)
+  if $desk == $private.staging_host and exists(path_join($hub, "_var/dev/" .. $private.staging_host .. ".flag")) then
+    raise("GOLD", "staging_desk has an active dev ship; staging is required")
+  end
+  $prev = $B.load($state)[$desk] ?? {}
+  $mode = retry_mode($state, $desk, $prev)
+  if $mode == "exhausted" then retry_exhausted($ship, $desk) end
+  if $prev.reconcile != nil or ($mode != "retry" and $prev.started == true and $prev.snapshot != nil) then
+    raise("GOLD", $desk .. " has an unfinished install: " .. ($prev.reconcile ?? "see " .. $state))
+  end
+  $hash = $G.desk_hash($desk)
+  if not re_match($hash, "^[0-9a-f]{64}$") then raise("GOLD", "cannot read previous " .. $desk .. " checksum") end
+  if $mode == "retry" then reserve_retry($state, $desk) end
+  $r = run_stage(concat($ship, [$desk, "--worker", "any"]), 3600, $log, {})
+  $st = $B.load($state)
+  $failed = $st[$desk] ?? {}
+  if $r.ok and $failed.check_ok == true then return nil end
+  $detail = $r.detail
+  if $failed.step == "post-install checks" and $failed.snapshot != nil and $failed.snapshot != $prev.snapshot and $failed.check_ok == false then
+    $rb = $G.rollback_desk($desk, $failed, $hash)
+    $st[$desk].rolled_back = if $rb.ok then "rolled-back" else "rollback-failed" end
+    if $rb.ok then
+      $G.clear_rollback_uncertainty($hub, $desk, $state, $failed)
+      $st[$desk].reconcile = nil
+    end
+    $B.save($state, $st)
+    if $rb.ok and $mode == "retry" then retry_exhausted($ship, $desk) end
+    $detail = $detail .. "\nRollback: " .. $rb.reason
+  end
+  raise("GOLD", $detail)
+end
+
+fn defer_to_nightly($batch)
+  if not $B.quiet(time()) then return false end
+  $B.set_batch($hub, merge($batch, {reason: "media_desk evening window; deferred to the nightly"}))
+  return true
+end
+
+fn prepare_gold($ctx)
+  global $stage, $ept
+  $batch = $ctx.batch
+  $plan = $ctx.plan
+  $run = $ctx.commands.run
+  $log = $ctx.log
+  $sha = $plan.sha
+  $state = path_join($hub, "_var/gold/" .. $sha .. ".json")
+  $ship = [$mix, path_join($hub, "_bin/gold_ship.mix"), $sha]
+  $stage = "verify merge on main"
+  must_stage(["git", "-C", $repo, "fetch", "-q", "origin", "main", "green"], 300, $log)
+  if not $B.ancestor($repo, $sha, "origin/main") then raise("GOLD", $sha .. " is missing from origin/main") end
+  $stage = "media_desk gold plan"
+  $h0 = $G.viud_hash()
+  if not re_match($h0, "^[0-9a-f]{64}$") then raise("GOLD", "cannot read the current media_desk viud checksum") end
+  $flag7 = path_join($hub, "_var/dev/" .. $private.media_host .. ".flag")
+  $dev7 = $D7.dev_ship($flag7)
+  $prior_gold = if $dev7 == nil then $L.media_desk_gold($hub, $h0) else $dev7.base_gold end
+  $receipt = $B.load($state)
+  $mode7 = retry_mode($state, $private.media_host, $receipt[$private.media_host] ?? {})
+  if $mode7 == "exhausted" then
+    $stage = $private.media_host
+    retry_exhausted($ship, $private.media_host)
+  end
+  $hold7 = $D7.hold(path_join($hub, "_var/dev/" .. $private.media_host .. ".hold"), time(), $private.media_host)
+  $hold12 = filter(["hold", "flag"], fn($ext) = exists(path_join($hub, "_var/dev/" .. $private.staging_host .. "." .. $ext)))[0]
+  $prior = $B.load(path_join($run, "gold.json"))
+  $gold = $L.plan({sha: $sha, receipt: $receipt, prior: $prior, retry_media_desk: $mode7 == "retry", media_desk_gold: $prior_gold, media_desk_ahead: $prior_gold != $sha and $B.ancestor($repo, $sha, $prior_gold), media_desk_dev: $dev7 != nil, holds: {media_desk: $hold7.block, staging_desk: $hold12}})
+  if $gold.action == "no-downgrade" and $dev7 == nil and $ctx.url != nil then
+    $B.finish_batch($hub, $batch, merge($ctx.done, {date: $batch.date, sha: $sha, media_desk_gold: $prior_gold, episode_url: $ctx.url, until: $plan.until, primary_desk: "gold pending"}))
+    return false
+  end
+  if not contains(["ship", "already"], $gold.action) then raise("GOLD", $gold.reason) end
+  if $receipt.fetched == nil then
+    $stage = "certify green"
+    $green = trim(run_argv(["git", "-C", $repo, "rev-parse", "origin/green"], {timeout: 30}).stdout)
+    $history = path_join($hub, "_var/green/history.jsonl")
+    $certified = $sha == $green or $B.green_recorded($history, $sha)
+    if defer_to_nightly($batch) then return false end
+    if not $certified then must_stage([$mix, path_join($hub, "_bin/green_run.mix"), "--sha", $sha], 3 * 3600, $log) end
+    for $s in $B.build_stages()
+      if defer_to_nightly($batch) then return false end
+      $stage = $s
+      must_stage(concat($ship, [$s, "--worker", "any"]), 3 * 3600, $log)
+    end
+  end
+  if not (($receipt[$private.staging_host] ?? {}).check_ok ?? false) then
+    if defer_to_nightly($batch) then return false end
+    $stage = $private.staging_host
+    stage_desk($ship, $private.staging_host, $state, $log)
+  end
+  if not (($receipt[$private.secondary_host] ?? {}).check_ok ?? false) then
+    if defer_to_nightly($batch) then return false end
+    $stage = $private.secondary_host
+    stage_desk($ship, $private.secondary_host, $state, $log)
+  end
+  if defer_to_nightly($batch) then return false end
+  $stage = $private.media_host
+  $ept = "catchup-episode-" .. uuid()
+  $sht = "catchup-ship-" .. uuid()
+  $ycfg = load_data(path_join(dirname(dirname(script_path())), "episode.conf.mix")).youtube ?? {}
+  $g = {date: $batch.date, sha: $sha, cut: $plan.until, batch: $batch.pr, result: $gold.action}
+  if $gold.action == "ship" then
+    $vt = ssh_exec($private.hypervisor_host, ["cat", "/sys/class/tty/tty0/active"], {timeout: 30})
+    $stop = $L.media_desk_gate($B.minutes(time()), $vt.exit_code ?? 124, trim($vt.stdout ?? ""))
+    if $stop != nil then raise("GOLD", $stop) end
+    if $mode7 == "retry" then reserve_retry($state, $private.media_host) end
+    $d7 = $G.ship_media_desk({mix: $mix, hub: $hub, run: $run, ship: $ship, state: $state, log: $log, g: $g, h0: $h0, flag7: $flag7, ycfg: $ycfg, ept: $ept, sht: $sht, nightly: false})
+    $g = $d7.gold
+    $G.note($run, $g)
+    if $g.result == "rolled-back" and $mode7 == "retry" then retry_exhausted($ship, $private.media_host) end
+    if $g.result != "shipped" then raise("GOLD", ($g.reason ?? $g.result) .. " (" .. $log .. ")") end
+  else
+    if $G.take_media_desk($mix, $hub, basename($run), $ept, $sht) != 0 then raise("LOCK", "media_desk is busy") end
+  end
+  $sums = read_file(path_join($hub, "_var/cutover-release/" .. $sha .. "/SHA256SUMS"))
+  $live_hash = $G.viud_hash()
+  if not re_match($live_hash, "^[0-9a-f]{64}$") or not contains($sums, $live_hash .. "  viud\n") or $D7.dev_ship($flag7) != nil then raise("GOLD", "media_desk no longer matches " .. $sha) end
+  $g.media_desk_gold = $sha
+  $G.note($run, $g)
+  if $ctx.url == nil and defer_to_nightly($batch) then
+    $G.release_episode($mix, $hub, $ept)
+    $ept = nil
+    return false
+  end
+  return true
+end
+
+fn publish_batch($ctx)
+  global $stage, $ept
+  $commands = $ctx.commands
+  $plan = $ctx.plan
+  $run = $commands.run
+  $log = $ctx.log
+  $url = $ctx.url
+  $stage = "episode upload"
+  if $url == nil and $plan.episode then
+    $r = run_stage($commands.episode, 5 * 3600, $log, $config.lock_env($private, $ept))
+    if not $r.ok then raise("EPISODE", $r.detail) end
+    $url = $B.upload_url($run)
+  end
+  if $url == nil then raise("EPISODE", "missing YouTube upload receipt (" .. $log .. "); last-cut is " .. $plan.since) end
+  $G.release_episode($mix, $hub, $ept)
+  $ept = nil
+  return $url
+end
+
+fn finish_delivery($ctx, $url)
+  global $stage
+  $stage = "record batch completion"
+  $done = merge($ctx.done, {date: $ctx.batch.date, sha: $ctx.plan.sha, media_desk_gold: $ctx.plan.sha, episode_url: $url, until: $ctx.plan.until, primary_desk: "restart ask pending"})
+  $B.finish_batch($hub, $ctx.batch, $done)
+  return $done
+end
+
+$stage = "read pending state"
+$current_pr = if $only == 0 then nil else $only end
+$ept = nil
+$manual_retry = nil
+
+fn observe($batches)
+  global $stage, $current_pr
+  $rows = []
+  for $batch in $batches
+    if $only != 0 and $batch.pr != $only then continue end
+    $current_pr = $batch.pr
+    $done = $B.load($B.receipt_path($hub, $batch.pr))
+    if $B.delivered($done) then
+      push($rows, {pr: {number: $batch.pr, state: "DELIVERED"}, done: $done})
+      continue
+    end
+    $stage = "lookup batch #" .. to_string($current_pr)
+    $pr = $B.pr_view($hub, $current_pr)
+    push($rows, {pr: $pr, at: if $pr.state == "MERGED" then date_parse($pr.mergedAt) else nil end})
+  end
+  return $rows
+end
+
+fn run_batches()
+  global $stage, $current_pr
+  $batches = $B.pending($hub)
+  if $dry and len($batches) == 0 then
+    $date = $B.previous_batch_date(time())
+    $g = $B.load(path_join($hub, "media/runs/" .. $date .. "/gold.json"))
+    $timed = $g.batch ?? {}
+    if $timed.timed_out == true and $timed.state == "OPEN" and $B.load($B.receipt_path($hub, $timed.pr)).episode_url == nil then
+      $batches = [{date: $date, pr: $timed.pr, gold: $g.media_desk_gold ?? $g[$private.media_host .. "_gold"]}]
+    end
+  end
+  if $only != 0 and not any($batches, fn($p) = $p.pr == $only) then
+    if not $dry and any($D4.owed($hub), fn($p) = $p.pr == $only) then return 0 end
+    print("batch #" .. to_string($only) .. " is not pending")
+    return 1
+  end
+  $observed = observe($batches)
+  if not $dry then
+    $ready = filter($observed, fn($m) = $m.pr.state != "OPEN")
+    if len($ready) == 0 then return 0 end
+    $current_pr = $ready[0].pr.number
+    $stage = "hub lock"
+    if not $B.lock_run($hub, 1800) then raise("LOCK", "nightly or another catch-up still holds the hub lock after 30 minutes") end
+    -- Another run may have completed a batch while we waited, or the
+    -- nightly may have added one. Refresh under the lock before shipping.
+    $stage = "read pending state"
+    $batches = $B.pending($hub)
+    $observed = observe($batches)
+    for $row in filter($observed, fn($m) = $m.pr.state == "CLOSED")
+      $B.clear_batch($hub, $row.pr.number)
+    end
+    for $row in filter($observed, fn($m) = $m.pr.state == "DELIVERED")
+      $B.finish_cursor($hub, {pr: $row.pr.number}, $row.done)
+    end
+  end
+  $merged = filter($observed, fn($m) = $m.pr.state == "MERGED")
+  for $row in sort_by($merged, fn($m) = $m.at)
+    $batch = filter($batches, fn($p) = $p.pr == $row.pr.number)[0]
+    $current_pr = $batch.pr
+    $stage = "plan batch #" .. to_string($current_pr)
+    $plan = $B.plan($batch, $row.pr, $B.last_cut($hub), time())
+    if $plan.action == "none" then continue end
+    $commands = $B.commands($hub, $batch, $plan)
+    if $dry and not $plan.episode then
+      $run = $commands.run
+      $uploaded = $B.episode_url($run, $row.pr, {}, $B.load(path_join($run, "receipt.json")))
+      $gold = $B.load(path_join($hub, "_var/gold/" .. $plan.sha .. ".json"))
+      if $uploaded != nil and all([$private.staging_host, $private.secondary_host, $private.media_host, $private.primary_host], fn($d) = ($gold[$d] ?? {}).check_ok == true) then
+        print("batch #" .. to_string($batch.pr) .. " already delivered: gold " .. substr($plan.sha, 0, 9) .. ", episode " .. $uploaded)
+        continue
+      end
+    end
+    if $plan.action == "nightly" then
+      $reason = "media_desk evening window; deferred to the nightly (since " .. $plan.since .. ")"
+      if not $dry then $B.set_batch($hub, merge($batch, {reason: $reason})) end
+      print($reason)
+      continue
+    end
+    if $dry then
+      print(join($commands.gold, " "))
+      if $plan.episode then print(join($commands.episode, " ")) end
+      print(join($commands.primary_desk, " ") .. "  # Restart now, after upload")
+      continue
+    end
+
+    $run = $commands.run
+    mkdir($run, {parents: true})
+    $log = path_join($run, "catchup.log")
+    $path = $B.receipt_path($hub, $current_pr)
+    $done = $B.load($path)
+    $url = $B.upload_url($run) ?? $done.episode_url
+    $ctx = {batch: $batch, plan: $plan, commands: $commands, log: $log, done: $done, url: $url}
+    $B.deliver($ctx, fn($c) = prepare_gold($c), fn($c) = publish_batch($c), fn($c, $u) = finish_delivery($c, $u))
+  end
+  return 0
+end
+
+$rc = 0
+try
+  $rc = run_batches()
+catch $err
+  if $ept != nil then $G.release_episode($mix, $hub, $ept) end
+  notify_failure($stage, to_string($err), $manual_retry ?? retry($current_pr), $current_pr)
+  $rc = 1
+end
+if not $dry then
+  funlock($B.lock_path($hub))
+  $manual_retry = nil
+  $asked = $D4.drain($hub, fn($pr, $detail, $command) = notify_failure("primary_desk #" .. to_string($pr), $detail, $command, $pr))
+  if not $asked then $rc = 1 end
+end
+exit($rc)

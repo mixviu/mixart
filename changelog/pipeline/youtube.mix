@@ -1,0 +1,278 @@
+-- YouTube Data API v3 from Mix: who am I, upload, set privacy.
+--   mix youtube.mix auth --token NAME [--account EMAIL]   (interactive, once per channel)
+--   mix youtube.mix auth --token NAME --code "<redirect URL or code>"  (finish by hand)
+--   mix youtube.mix import-client --client NAME --file client_secret_*.json   (a Desktop app client)
+--   mix youtube.mix auth --client NAME --token NAME [--account EMAIL]
+--   mix youtube.mix whoami [--token NAME]
+--   mix youtube.mix upload --file EPISODE.mp4 --meta youtube.json [--receipt OUT.json]
+--   mix youtube.mix privacy --id VIDEO_ID --status private|unlisted|public
+--   mix youtube.mix update --id VIDEO_ID --meta youtube.json --channel UC...  (title/description/tags; chapters checked)
+--   mix youtube.mix chapters --meta youtube.json [--seconds N]   (offline chapter check)
+-- Read the OAuth client and refresh token from the configured database at call time.
+-- youtube.json: {title, description, tags: [...], categoryId: "28",
+--   privacyStatus: "private"|"unlisted"|"public", playlistId?}.
+-- Default privacy is private: publishing stays Mark's decision.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$DB = $private.secrets_db
+$a = $cli.args
+$o = getopt(slice($a, 1), {file: {arg: true}, meta: {arg: true}, receipt: {arg: true}, id: {arg: true}, status: {arg: true}, token: {arg: true}, account: {arg: true}, code: {arg: true}, client: {arg: true}, channel: {arg: true}, title: {arg: true}, description: {arg: true}, seconds: {arg: true}})
+
+fn secret($name)
+  $h = sqlopen($DB)
+  $rows = sqlexec($h, "SELECT password FROM secrets WHERE domain=? AND service=? AND username=? LIMIT 1", ["googleapis.com", "api", $name])
+  sqlclose($h)
+  if len($rows) == 0 then raise("YT_NO_SECRET", "no " + $name + " in the configured credential database") end
+  return json_parse($rows[0].password)
+end
+
+$TOKEN = $o.opts.token ?? $private.youtube_default_token
+
+-- Every channel-changing verb names the channel it means (--channel UC...);
+-- refuse unless the token owns exactly that channel (2026-12-05, plan item 8).
+fn check_channel($tok)
+  $want = $o.opts.channel
+  if $want == nil then raise("YT_CHANNEL", "--channel CHANNEL_ID is required for this verb") end
+  $r = api("GET", "https://www.googleapis.com/youtube/v3/channels?part=id&mine=true", nil, $tok)
+  $items = $r.items ?? []
+  if len($items) != 1 or $items[0].id != $want then
+    raise("YT_CHANNEL", "token " + $TOKEN + " owns " + to_string(len($items)) + " channel(s), not exactly " + $want)
+  end
+end
+-- the code= value from a raw query string or a whole redirect URL
+fn code_of($s)
+  $m = re_find(to_string($s), "(?:^|[?&])code=([^&# ]+)")
+  if len($m) == 1 then return url_decode($m[0].groups[0]) end
+  return nil
+end
+fn access_token($TOKEN)
+  -- A token records the OAuth client it was minted with (2026-12-05: @mixviu has
+  -- its own Cloud project); older tokens fall back to the Net Serva client.
+  $t = secret($TOKEN)
+  $c = secret($t.client ?? $private.youtube_client)
+  $c = $c.installed ?? $c.web
+  $form = "client_id=" + url_encode($c.client_id) + "&client_secret=" + url_encode($c.client_secret) + "&refresh_token=" + url_encode($t.refresh_token) + "&grant_type=refresh_token"
+  $r = http_post("https://oauth2.googleapis.com/token", $form, {"Content-Type": "application/x-www-form-urlencoded"}, {timeout: 30})
+  if $r.status != 200 then raise("YT_TOKEN", "token refresh HTTP " + to_string($r.status) + ": " + substr($r.body, 0, 300)) end
+  return json_parse($r.body).access_token
+end
+
+-- ISO 8601 duration (PT7M33S) to seconds; nil if it does not parse.
+fn iso_seconds($s)
+  $m = re_find(to_string($s ?? ""), "^PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?$")
+  if len($m) != 1 then return nil end
+  $g = $m[0].groups
+  return to_number($g[0] ?? "0") * 3600 + to_number($g[1] ?? "0") * 60 + to_number($g[2] ?? "0")
+end
+-- Chapter start times (seconds) from description lines that begin "m:ss " or "h:mm:ss ".
+fn chapter_times($desc)
+  $out = []
+  for $m in re_find(to_string($desc ?? ""), "(?m)^(\\d+(?::\\d\\d){1,2})\\s")
+    $secs = 0
+    for $p in split($m.groups[0], ":")
+      $secs = $secs * 60 + to_number($p)
+    end
+    push($out, $secs)
+  end
+  return $out
+end
+-- YouTube shows chapters only if the first is 0:00, there are at least 3, they
+-- ascend, and each lasts 10 s or more (the last one up to the video's end).
+-- No chapter lines at all is fine (no chapters wanted).
+fn chapter_problems($desc, $dur)
+  $t = chapter_times($desc)
+  $bad = []
+  if len($t) == 0 then return $bad end
+  if $t[0] != 0 then push($bad, "first chapter is not 0:00") end
+  if len($t) < 3 then push($bad, "fewer than 3 chapters") end
+  $i = 1
+  while $i < len($t)
+    if $t[$i] - $t[$i - 1] < 10 then push($bad, "chapter at " + to_string($t[$i - 1]) + " s lasts under 10 s") end
+    $i = $i + 1
+  end
+  if $dur != nil and $dur - $t[len($t) - 1] < 10 then push($bad, "last chapter at " + to_string($t[len($t) - 1]) + " s lasts under 10 s (video " + to_string($dur) + " s)") end
+  return $bad
+end
+
+fn api($method, $url, $body, $tok)
+  $h = {"Authorization": "Bearer " + $tok, "Content-Type": "application/json"}
+  $r = http_request($method, $url, if $body == nil then nil else json_encode($body) end, $h, {timeout: 60})
+  if $r.status < 200 or $r.status > 299 then raise("YT_API", $method + " " + $url + " HTTP " + to_string($r.status) + ": " + substr($r.body, 0, 500)) end
+  -- DELETE answers 204 with no body.
+  if trim($r.body ?? "") == "" then return {} end
+  return json_parse($r.body)
+end
+
+$cmd = $a[0] ?? ""
+if $cmd == "auth" then
+  if $o.opts.token == nil then raise("YT_AUTH", "--token NAME is required") end
+  $CLIENT = $o.opts.client ?? $private.youtube_client
+  $c = secret($CLIENT)
+  $c = $c.installed ?? $c.web
+  $redirect = "http://127.0.0.1:8765"
+  -- youtube: manage the channel; force-ssl: captions and comment moderation;
+  -- yt-analytics.readonly: retention reports. One consent covers all three.
+  $scopes = "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly"
+  $url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=" + url_encode($c.client_id) + "&redirect_uri=" + url_encode($redirect) + "&response_type=code&scope=" + url_encode($scopes) + "&access_type=offline&prompt=" + url_encode("select_account consent")
+  $code = if $o.opts.code != nil then code_of($o.opts.code) ?? $o.opts.code else nil end
+  if $code == nil then
+  print("Open this page. Sign in as " + ($o.opts.account ?? "the channel's owner") + "; if Google asks which channel, pick the one this token is for:")
+  print($url)
+  $opened = run_argv(["xdg-open", $url])
+  if $opened.exit_code != 0 then print("(could not open a browser; open the URL above by hand)") end
+  end
+  $end = monotonic() + 600
+  while $code == nil and monotonic() < $end
+    $req = http_recv(8765, {timeout: 600, respond: {status: 200, content_type: "text/html", body: "<h2>Authorised. You can close this tab.</h2>"}})
+    if $req != nil then $code = code_of(if type($req.query) == "map" then "code=" + to_string($req.query.code) else $req.query end) ?? code_of($req.path) end
+  end
+  if $code == nil then raise("YT_AUTH", "no authorisation code received within 10 minutes") end
+  $form = "code=" + url_encode($code) + "&client_id=" + url_encode($c.client_id) + "&client_secret=" + url_encode($c.client_secret) + "&redirect_uri=" + url_encode($redirect) + "&grant_type=authorization_code"
+  $r = http_post("https://oauth2.googleapis.com/token", $form, {"Content-Type": "application/x-www-form-urlencoded"}, {timeout: 30})
+  $j = json_parse($r.body)
+  if $j.refresh_token == nil then raise("YT_AUTH", "token exchange failed: HTTP " + to_string($r.status)) end
+  $me = api("GET", "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", nil, $j.access_token)
+  $title = ($me.items ?? [{snippet: {title: "no channel found"}}])[0].snippet.title
+  -- read-write; the secrets DB is already in WAL mode, so this changes nothing else
+  $h = sqlopen($DB, "rw")
+  sqlexec($h, "INSERT INTO secrets (vnode, domain, service, username, password, notes, kind, scope, updated_at, rotated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime(?, ?), datetime(?, ?)) ON CONFLICT(vnode, domain, service, username) DO UPDATE SET password=excluded.password, notes=excluded.notes, updated_at=excluded.updated_at, rotated_at=excluded.rotated_at", ["", "googleapis.com", "api", $o.opts.token, json_encode({refresh_token: $j.refresh_token, scope: $j.scope, token_type: $j.token_type, client: $CLIENT}), "YouTube upload OAuth (channel: " + $title + ") " + date_format(time(), "%Y-%m-%d"), "api-token", "global", "now", "localtime", "now", "localtime"])
+  sqlclose($h)
+  print("stored " + $o.opts.token + " for channel: " + $title)
+elif $cmd == "import-client" then
+  -- Store a downloaded OAuth "Desktop app" client JSON in the secrets DB.
+  if $o.opts.client == nil or $o.opts.file == nil then raise("YT_CLIENT", "usage: youtube.mix import-client --client NAME --file client_secret_*.json") end
+  $j = json_parse(read_file($o.opts.file))
+  $inst = $j.installed
+  if $inst == nil or $inst.client_id == nil or $inst.client_secret == nil then raise("YT_CLIENT", "not a Desktop app client JSON (no installed.client_id/client_secret)") end
+  $h = sqlopen($DB, "rw")
+  sqlexec($h, "INSERT INTO secrets (vnode, domain, service, username, password, notes, kind, scope, updated_at, rotated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime(?, ?), datetime(?, ?)) ON CONFLICT(vnode, domain, service, username) DO UPDATE SET password=excluded.password, notes=excluded.notes, updated_at=excluded.updated_at, rotated_at=excluded.rotated_at", ["", "googleapis.com", "api", $o.opts.client, json_encode({installed: $inst}), "YouTube OAuth desktop client, project " + to_string($inst.project_id) + " " + date_format(time(), "%Y-%m-%d"), "api-token", "global", "now", "localtime", "now", "localtime"])
+  sqlclose($h)
+  print("stored " + $o.opts.client + " (project " + to_string($inst.project_id) + ")")
+elif $cmd == "whoami" then
+  $tok = access_token($TOKEN)
+  $r = api("GET", "https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&mine=true", nil, $tok)
+  for $c in $r.items ?? []
+    print(json_encode({channel_id: $c.id, title: $c.snippet.title, custom_url: $c.snippet.customUrl, uploads_playlist: $c.contentDetails.relatedPlaylists.uploads}))
+  end
+elif $cmd == "upload" then
+  $file = $o.opts.file
+  $meta = json_parse(read_file($o.opts.meta))
+  if not is_file($file) then raise("YT_FILE", "no file " + to_string($file)) end
+  $type = if ends_with(lower($file), ".webm") then "video/webm" elif ends_with(lower($file), ".mp4") then "video/mp4" else nil end
+  if $type == nil then raise("YT_FILE", "expected .webm or .mp4") end
+  $size = stat($file).size
+  -- meta.seconds (optional) lets the check cover the last chapter too
+  $cbad = chapter_problems($meta.description ?? "", $meta.seconds)
+  if len($cbad) > 0 then raise("YT_CHAPTERS", join($cbad, "; ")) end
+  $tok = access_token($TOKEN)
+  check_channel($tok)
+  -- API uploads ignore Studio's upload defaults: set every one here (CC BY, Mark 2026-12-05).
+  $body = {snippet: {title: $meta.title, description: $meta.description ?? "", tags: $meta.tags ?? [], categoryId: $meta.categoryId ?? "28",
+      defaultLanguage: $meta.language ?? "en", defaultAudioLanguage: $meta.language ?? "en"},
+    status: {privacyStatus: $meta.privacyStatus ?? "private", selfDeclaredMadeForKids: false, license: $meta.license ?? "creativeCommon"}}
+  $init = http_request("POST", "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+    json_encode($body), {"Authorization": "Bearer " + $tok, "Content-Type": "application/json; charset=UTF-8",
+    "X-Upload-Content-Type": $type, "X-Upload-Content-Length": to_string($size)}, {timeout: 60})
+  if $init.status != 200 then raise("YT_INIT", "resumable init HTTP " + to_string($init.status) + ": " + substr($init.body, 0, 500)) end
+  $loc = ($init.headers.location ?? [])[0]
+  if $loc == nil then raise("YT_INIT", "no upload Location header") end
+  $t0 = monotonic()
+  $up = http_put_file($loc, $file, {method: "PUT", headers: {"Content-Type": $type}, idle_timeout: 120, deadline: 7200})
+  if $up.status != 200 and $up.status != 201 then raise("YT_UPLOAD", "upload HTTP " + to_string($up.status) + ": " + substr(to_string($up.body ?? $up.error), 0, 500)) end
+  $v = json_parse($up.body)
+  $res = {video_id: $v.id, url: "https://youtu.be/" + $v.id, title: $v.snippet.title, privacy: $v.status.privacyStatus,
+    bytes: $size, upload_s: monotonic() - $t0}
+  -- persist the id before the playlist insert, so a retry cannot upload twice
+  if $o.opts.receipt != nil then write_file($o.opts.receipt, json_encode($res, true)) end
+  if $meta.playlistId != nil then
+    api("POST", "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet",
+      {snippet: {playlistId: $meta.playlistId, resourceId: {kind: "youtube#video", videoId: $v.id}}}, $tok)
+    $res.playlist = $meta.playlistId
+  end
+  if $o.opts.receipt != nil then write_file($o.opts.receipt, json_encode($res, true)) end
+  print(json_encode($res))
+elif $cmd == "playlist-create" then
+  $tok = access_token($TOKEN)
+  check_channel($tok)
+  if $o.opts.title == nil then raise("YT_PLAYLIST", "--title is required") end
+  $r = api("POST", "https://www.googleapis.com/youtube/v3/playlists?part=snippet,status",
+    {snippet: {title: $o.opts.title, description: $o.opts.description ?? "", defaultLanguage: "en"},
+     status: {privacyStatus: $o.opts.status ?? "public"}}, $tok)
+  print(json_encode({playlist_id: $r.id, title: $r.snippet.title, privacy: $r.status.privacyStatus}))
+elif $cmd == "playlist-add" then
+  $tok = access_token($TOKEN)
+  check_channel($tok)
+  if $o.opts.id == nil or $o.opts.title == nil then raise("YT_PLAYLIST", "usage: playlist-add --id VIDEO_ID --title PLAYLIST_ID --channel UC...") end
+  api("POST", "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet",
+    {snippet: {playlistId: $o.opts.title, resourceId: {kind: "youtube#video", videoId: $o.opts.id}}}, $tok)
+  print(json_encode({video_id: $o.opts.id, playlist: $o.opts.title}))
+elif $cmd == "playlist-remove" then
+  -- Every playlist item holding the video goes (2026-12-06: the unlisted
+  -- 5 Dec repeat still showed in the public Changelog playlist).
+  $tok = access_token($TOKEN)
+  check_channel($tok)
+  if $o.opts.id == nil or $o.opts.title == nil then raise("YT_PLAYLIST", "usage: playlist-remove --id VIDEO_ID --title PLAYLIST_ID --channel UC...") end
+  $r = api("GET", "https://www.googleapis.com/youtube/v3/playlistItems?part=id&maxResults=50&playlistId=" + url_encode($o.opts.title) + "&videoId=" + url_encode($o.opts.id), nil, $tok)
+  $removed = []
+  for $it in $r.items ?? []
+    api("DELETE", "https://www.googleapis.com/youtube/v3/playlistItems?id=" + url_encode($it.id), nil, $tok)
+    push($removed, $it.id)
+  end
+  print(json_encode({video_id: $o.opts.id, playlist: $o.opts.title, removed: $removed}))
+elif $cmd == "delete" then
+  -- Permanent: only on Mark's word (2026-12-06, the unlisted 5 Dec repeat).
+  $tok = access_token($TOKEN)
+  check_channel($tok)
+  if $o.opts.id == nil then raise("YT_DELETE", "usage: delete --id VIDEO_ID --channel UC...") end
+  api("DELETE", "https://www.googleapis.com/youtube/v3/videos?id=" + url_encode($o.opts.id), nil, $tok)
+  print(json_encode({video_id: $o.opts.id, deleted: true}))
+elif $cmd == "update" then
+  -- Edit a published video's title/description/tags/category from a meta
+  -- JSON (the upload's shape). videos.update replaces the whole snippet, so
+  -- the current one is read first and only the meta's fields are changed.
+  -- Description chapters are checked against YouTube's rules before the PUT.
+  $tok = access_token($TOKEN)
+  check_channel($tok)
+  if $o.opts.id == nil or $o.opts.meta == nil then raise("YT_UPDATE", "usage: update --id VIDEO_ID --meta youtube.json --channel UC...") end
+  $meta = json_parse(read_file($o.opts.meta))
+  $r = api("GET", "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=" + url_encode($o.opts.id), nil, $tok)
+  $v = ($r.items ?? [])[0]
+  if $v == nil then raise("YT_UPDATE", "no video " + $o.opts.id) end
+  $sn = $v.snippet
+  $new = {title: $meta.title ?? $sn.title, description: $meta.description ?? $sn.description ?? "", tags: $meta.tags ?? $sn.tags ?? [],
+    categoryId: $meta.categoryId ?? $sn.categoryId, defaultLanguage: $meta.language ?? $sn.defaultLanguage ?? "en",
+    defaultAudioLanguage: $meta.language ?? $sn.defaultAudioLanguage ?? "en"}
+  $bad = chapter_problems($new.description, iso_seconds($v.contentDetails.duration))
+  if len($bad) > 0 then raise("YT_CHAPTERS", join($bad, "; ")) end
+  $u = api("PUT", "https://www.googleapis.com/youtube/v3/videos?part=snippet", {id: $o.opts.id, snippet: $new}, $tok)
+  print(json_encode({video_id: $u.id, title: $u.snippet.title, chapters: len(chapter_times($u.snippet.description))}))
+elif $cmd == "chapters" then
+  -- Offline check of a meta file's description chapters (--seconds = video length).
+  if $o.opts.meta == nil then raise("YT_CHAPTERS", "usage: chapters --meta youtube.json [--seconds N]") end
+  $d = json_parse(read_file($o.opts.meta)).description ?? ""
+  $bad = chapter_problems($d, if $o.opts.seconds == nil then nil else to_number($o.opts.seconds) end)
+  print(json_encode({chapters: len(chapter_times($d)), ok: len($bad) == 0, problems: $bad}))
+  if len($bad) > 0 then exit(1) end
+elif $cmd == "privacy" then
+  $tok = access_token($TOKEN)
+  check_channel($tok)
+  $r = api("PUT", "https://www.googleapis.com/youtube/v3/videos?part=status",
+    {id: $o.opts.id, status: {privacyStatus: $o.opts.status, selfDeclaredMadeForKids: false}}, $tok)
+  print(json_encode({video_id: $r.id, privacy: $r.status.privacyStatus}))
+elif $cmd == "status" then
+  -- Processing state and what YouTube parsed from the uploaded file (owner-only parts).
+  $tok = access_token($TOKEN)
+  $r = api("GET", "https://www.googleapis.com/youtube/v3/videos?part=status,processingDetails,fileDetails,contentDetails&id=" + url_encode($o.opts.id), nil, $tok)
+  $v = ($r.items ?? [])[0]
+  if $v == nil then raise("YT_STATUS", "no video " + to_string($o.opts.id)) end
+  $pd = $v.processingDetails ?? {}
+  $fd = $v.fileDetails ?? {}
+  print(json_encode({video_id: $v.id, upload: $v.status.uploadStatus, rejection: $v.status.rejectionReason, failure: $v.status.failureReason,
+    processing: $pd.processingStatus, progress: $pd.processingProgress, processing_failure: $pd.processingFailureReason,
+    definition: $v.contentDetails.definition, duration: $v.contentDetails.duration,
+    container: $fd.container, file_type: $fd.fileType, video_streams: $fd.videoStreams, audio_streams: $fd.audioStreams}))
+else
+  eprint("usage: youtube.mix whoami | upload --file F --meta M --channel UC.. [--receipt R] | update --id ID --meta M --channel UC.. | chapters --meta M [--seconds N] | privacy --id ID --status S --channel UC.. | delete --id ID --channel UC.. | playlist-create --title T [--description D] --channel UC.. | playlist-add|playlist-remove --id VIDEO --title PLAYLIST --channel UC..")
+  exit(64)
+end

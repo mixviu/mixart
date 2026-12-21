@@ -1,0 +1,75 @@
+-- mix deck-coverage.mix RUN [PLAN]
+-- Every facts.json merge must appear in the rail, the intro overview and a
+-- scheduled change scene of the native deck. PLAN defaults to
+-- episode.native.mix when it exists (both mode), else episode.mix.
+-- Rail by structure: a node id starting with "rail" (hand-authored decks), or
+-- the second child of a two-child root (converter-made decks, whose ids are all
+-- root.*; found by the 2026-11-23 nightly author). Text includes spans.
+$run = args()[0]
+$plan_name = args()[1] ?? (if is_file(path_join($run, "episode.native.mix")) then "episode.native.mix" else "episode.mix" end)
+$plan = load_data(path_join($run, $plan_name))
+$deck = read_json(path_join($run, "deck.json"))
+$facts = read_json(path_join($run, "facts.json"))
+
+fn node_text($n) = ($n.text ?? "") .. " " .. join(map($n.spans ?? [], fn($r) = $r.text ?? ""), " ")
+
+-- All text under $root (depth first), skipping the subtree at $skip.
+fn subtree_text($scene, $root, $skip)
+  $out = ""
+  $todo = [$root]
+  while len($todo) > 0
+    $k = $todo[0]
+    $todo = slice($todo, 1)
+    if $k != $skip and $scene[$k] != nil then
+      $n = $scene[$k]
+      if $n.widget == "text" then $out = $out .. " " .. node_text($n) end
+      $todo = concat($n.children ?? [], $todo)
+    end
+  end
+  return $out
+end
+
+$used = []
+for $part in $plan
+  if $part.kind == "sting" and $part.native == true then push($used, {s: "sting", beats: [$part.say ?? $part.title]}) end
+  if $part.kind == "deck" and $part.native == true then
+    for $sc in $part.scenes push($used, $sc) end
+  end
+end
+if len($used) == 0 then raise("COVERAGE", $plan_name .. " has no native parts") end
+
+$rail = ""
+$overview = ""
+$scenes = ""
+for $ref in $used
+  $found = filter($deck.slides, fn($s) = $s.id == $ref.s)
+  if len($found) != 1 then raise("COVERAGE", "missing/duplicate slide " .. $ref.s) end
+  $slide = $found[0]
+  if len($ref.beats) != $slide.steps then raise("COVERAGE", "beat mismatch " .. $ref.s) end
+  $scene = $slide.scene
+  -- rail: hand-authored rail* ids, or the converter's second root child
+  $rail_root = nil
+  for $key in keys($scene)
+    if starts_with($key, "rail") and $scene[$key].widget == "text" then $rail = $rail .. " " .. node_text($scene[$key]) end
+  end
+  $kids = if $scene.root != nil then $scene.root.children ?? [] else [] end
+  if len($kids) == 2 then
+    $rail_root = $kids[1]
+    $rail = $rail .. subtree_text($scene, $rail_root, nil)
+  end
+  $body = if $scene.root != nil then subtree_text($scene, "root", $rail_root) else join(map(keys($scene), fn($k) = if $scene[$k].widget == "text" and not starts_with($k, "rail") then node_text($scene[$k]) else "" end), " ") end
+  if $slide.id == "intro" then $overview = $overview .. $body
+  elif starts_with($slide.id, "s") and $slide.id != "sting" then $scenes = $scenes .. $body end
+end
+
+$missing = []
+for $merge in $facts.merges
+  $pattern = "#" .. to_string($merge.number) .. "([^0-9]|$)"
+  $where = []
+  if len(re_find($rail, $pattern)) == 0 then push($where, "rail") end
+  if len(re_find($overview, $pattern)) == 0 then push($where, "overview") end
+  if len(re_find($scenes, $pattern)) == 0 then push($where, "scene") end
+  if len($where) > 0 then push($missing, "#" .. to_string($merge.number) .. " (" .. join($where, ", ") .. ")") end
+end
+if len($missing) > 0 then raise("COVERAGE", "missing " .. join($missing, "; ")) end
+print("coverage: " .. to_string(len($facts.merges)) .. "/" .. to_string(len($facts.merges)) .. " merges in rail, overview and scheduled change scenes; " .. to_string(len($used)) .. " slide beat counts agree (" .. $plan_name .. ")")

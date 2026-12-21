@@ -1,0 +1,34 @@
+-- Lab tutorial: the Viu widget gallery, every widget driven over the Bus.
+-- Service gallery, window dev.mixos.gallery, ctk-app-control.v0 (app.describe,
+-- gallery.actions, gallery.execute) since mixviu #110.
+{
+  id: "gallery-basics",
+  title: "The MixViu widget gallery",
+  covers: ["apps/gallery", "libraries/viu"],
+  apps: ["gallery"],
+  target: {app_id: "dev.mixos.gallery"},
+  max_seconds: 150,
+  setup: [["gallery", "!gallery.execute", {id: "all", action: "reset"}]],
+  steps: [
+    {id: "intro", say: "This gallery shows every MixViu widget, all drawn by one shared toolkit and laid out by a Mix scene.",
+      do: [], hold: 0.8},
+    {id: "toggles", say: "Each widget is also a Bus target. Flip the toggle and untick the checkbox.",
+      do: [["gallery", "!gallery.execute", {id: "toggle", action: "set", value: true}],
+           ["gallery", "!gallery.execute", {id: "checkbox", action: "set", value: false}]], hold: 1.0},
+    {id: "values", say: "Move the slider, set the number, and fill the progress bar.",
+      do: [["gallery", "!gallery.execute", {id: "slider", action: "set", value: 80}],
+           ["gallery", "!gallery.execute", {id: "number", action: "set", value: 7}],
+           ["gallery", "!gallery.execute", {id: "progress", action: "set", value: 100}]], hold: 1.0},
+    {id: "text", say: "Type into the text field.",
+      do: [["gallery", "!gallery.execute", {id: "field", action: "set", value: "Typed over the Bus"}]], hold: 1.0},
+    {id: "choices", say: "Pick a radio button, a tab and a colour.",
+      do: [["gallery", "!gallery.execute", {id: "radio", action: "set", value: "Gamma"}],
+           ["gallery", "!gallery.execute", {id: "tabs", action: "set", value: "Gamma"}],
+           ["gallery", "!gallery.execute", {id: "colour", action: "set", value: [230, 90, 60]}]], hold: 1.0},
+    {id: "expand", say: "Open the disclosure section.",
+      do: [["gallery", "!gallery.execute", {id: "collapse", action: "set", value: true}]], hold: 1.0},
+    {id: "outro", say: "Twenty-six widgets, one toolkit, and every one of them reachable from a script.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["gallery", "!gallery.execute", {id: "all", action: "reset"}]]
+}

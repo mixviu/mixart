@@ -1,0 +1,24 @@
+-- Demo: the native Deck app playing slides on a timeline (mixviu #210, #215;
+-- gold 7ad2570f on primary desk). Plays three slides of the shipped reference deck
+-- (examples/vfl-self-recording.json, the 20 November Adventures episode).
+-- Setup asks comp for fullscreen explicitly: on primary desk the deck's own request
+-- sets the flag but keeps 1280x720 (TODO-viud, 2026-11-22).
+{
+  id: "deck-play",
+  title: "The Deck app: slides as data, played on a timeline",
+  covers: ["apps/deck", "libraries/viu/src/runtime.rs", "libraries/viu/src/raster.rs"],
+  apps: ["deck"],
+  target: {app_id: "mixviu.deck"},
+  max_seconds: 120,
+  setup: [["comp", "!comp.window.fullscreen", {id: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "id"]}}, generation: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "generation"]}}}],
+          ["deck", "deck.open", {path: "/opt/mix/share/mixviu/apps/deck/examples/vfl-self-recording.json"}]],
+  steps: [
+    {id: "open", say: "This is the new Deck app, showing the reference deck that ships with it: a past MixViu Adventures episode, rebuilt as data. No browser, no H T M L. Each slide is scene nodes plus build steps, drawn by viu.",
+      do: [["deck", "deck.goto", {slide: "sting"}]], hold: 0.8},
+    {id: "play", say: "One deck dot play call runs three slides on a timeline. Each slide gets a list of beats: when each build starts, and when the slide ends. The call replies at once with a play I D, and the entrances are sampled from the window's own render clock.",
+      do: [["deck", "deck.play", {slides: ["before", "recorder", "reader"], beats: [[0.9, 4.5, 8.0], [0.9, 4.5, 8.0], [0.9, 3.5, 6.5, 9.5]]}]], hold: 26.0},
+    {id: "done", say: "Finished: deck dot state now says so, and the last slide holds its final build. These beats were typed by hand here; in the daily show they will come from the length of each narrated line.",
+      do: [["deck", "deck.state", {}]], hold: 0.8}
+  ],
+  cleanup: []
+}

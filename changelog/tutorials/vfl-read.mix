@@ -1,0 +1,47 @@
+-- Demo: reading a recorder take back with mixd vfl (mixviu #191, gold
+-- 31cce6f9): record this terminal's window over the Bus with a marker, then
+-- `mixd vfl verify`, `markers` and `export --format y4m`. Scratch files under
+-- /var/tmp inside the desk, removed in cleanup.
+{
+  id: "vfl-read",
+  title: "Reading a take back: mixd vfl verify, markers and export",
+  covers: ["libraries/media/vfl", "engines/mixd", "engines/viud/crates/recorder", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "vfl"}]],
+  steps: [
+    {id: "intro", say: "The compositor's recorder saves takes as V F L: lossless records, each with its own checksum. Today mixd learned to read them back. Here it is on the local desk, from the terminal.",
+      do: [], hold: 0.6},
+    {id: "start", say: "First, a take to read. Find this terminal's window, and start recording it into a fresh directory under slash var slash temp.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.windows.list\" body={}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$w = filter($reply.windows, fn($x) = $x.app_id == \"mixviu.term\")[0]\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$p = \"/var/tmp/vfl-\" .. to_string(round(time())) .. \".vfl\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$b = json_encode({request_id: basename($p), target: {window: {id: $w.id, generation: $w.generation}}, path: $p, max_seconds: 60})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.start\" body=$b\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$s = $reply.session\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(\"recording \" .. $p)\n"}]], hold: 1.0},
+    {id: "work", say: "Drop a marker called cubes, then give the recorder something to see.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.marker\" body=json_encode({session: $s, label: \"cubes\"})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(map(range(1, 12), fn($n) = $n * $n * $n)))\n"}]], hold: 1.5},
+    {id: "stop", say: "Stop the take, and print what the compositor wrote: frames, and drops, which are counted, never hidden.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.stop\" body=json_encode({session: $s})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({frames: $reply.frames, dropped: $reply.dropped, bytes: $reply.bytes}))\n"}]], hold: 1.2},
+    {id: "verify", say: "Now the new part. M I X D, V F L verify reads every record, checks every checksum and the frame timeline, and says whether the take is complete.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$mixd = \"/opt/mix/bin/mixd\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([$mixd, \"vfl\", \"verify\", $p]).stdout)\n"}]], hold: 1.8},
+    {id: "markers", say: "Markers lists each label with the frame it landed on, so a script can cut straight to the moment that matters.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([$mixd, \"vfl\", \"markers\", $p]).stdout)\n"}]], hold: 1.5},
+    {id: "export", say: "And export turns frames into something other tools read. Here, the first three frames as Y four M video, the plain format every encoder accepts. The header carries the size and the frame rate.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$y = $p .. \".y4m\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$e = run_argv([$mixd, \"vfl\", \"export\", $p, \"--to\", \"2\", \"--format\", \"y4m\"], {stdout: {file: $y}}); print(json_encode({rc: $e.exit_code, bytes: stat($y).size}))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(run_argv([\"head\", \"-n\", \"1\", $y]).stdout)\n"}]], hold: 2.0},
+    {id: "outro", say: "No ffmpeg on the desk. Recording, checking and exporting are all MixViu's own code. Next: what happens when a take is damaged.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-rf\", \"--\", $p, $y])\n"}],
+            ["term", "term.execute", {id: "tab.close"}]]
+}

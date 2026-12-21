@@ -1,0 +1,90 @@
+-- Drop the rendered media of runs whose episode is on YouTube (Mark,
+-- 2026-11-17: once the final product is on YouTube we keep no local copy).
+-- Kept: the recipe and source material (episode.mix, BRIEF.md, deck,
+-- json metadata and receipts, assets, logs). Removed: frames, parts,
+-- deck-evidence/ is retained: native envelope, source snapshots and one
+-- settled Chrome PNG per scene/build with timing and hashes (not full video).
+-- pieces, takes, tts, previews, the browser profile and every video/audio
+-- file. A run is pruned only when its upload receipt names a video_id.
+--   mix prune.mix [--dry-run] [RUN_DIR ...]   (default: every run in media/runs)
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {"dry-run": {}})
+$dry = $o.opts["dry-run"] ?? false
+$runs_root = $config.runs($private)
+$heavy_dirs = ["frames", "parts", "pieces", "takes", "tts", "preview", "check", "chrome-preview", "chrome-profile", "chrome-tmp"]
+$heavy_ext = [".mp4", ".mkv", ".webm", ".wav", ".mov", ".y4m", ".ivf", ".opus"]
+
+fn tree_bytes($p)
+  if is_file($p) then return stat($p).size end
+  $n = 0
+  for $f in walk($p)
+    if is_file($f) then $n = $n + stat($f).size end
+  end
+  $n
+end
+
+fn uploaded_id($run)
+  for $name in ["youtube-upload.json", "youtube-receipt.json"]
+    $r = path_join($run, $name)
+    if is_file($r) then
+      $id = json_parse(read_file($r)).video_id
+      if $id != nil and $id != "" then return $id end
+    end
+  end
+  nil
+end
+
+$targets = if len($o.rest) > 0 then $o.rest else map(filter(ls($runs_root), fn($e) = is_dir(path_join($runs_root, $e))), fn($e) = path_join($runs_root, $e)) end
+$total = 0
+-- Source hold (2026-11-24, ffmpeg-free cutover): runs dated on or before
+-- hold-prune.json's `until` keep their VFL takes and WAVs, so the av path can
+-- be shadow-rendered from a real nightly. Delete the file to end the hold.
+$hold_path = path_join($runs_root, "hold-prune.json")
+$hold = if is_file($hold_path) then json_parse(read_file($hold_path)) else nil end
+for $run in $targets
+  $id = uploaded_id($run)
+  if $id == nil then
+    print("skip " + $run + " (no upload receipt)")
+    continue
+  end
+  if $hold != nil and substr(basename($run), 0, 10) <= $hold.until then
+    print("skip " + $run + " (hold-prune.json until " + $hold.until + ": " + ($hold.reason ?? "") + ")")
+    continue
+  end
+  $gone = []
+  $bytes = 0
+  for $d in $heavy_dirs
+    $p = path_join($run, $d)
+    if is_dir($p) then
+      $bytes = $bytes + tree_bytes($p)
+      push($gone, $d + "/")
+      if not $dry then remove_dir($p) end
+    end
+  end
+  -- retry copies of takes (takes-NAME.tryN) and every .vfl recording, which
+  -- is a directory the extension list cannot see (2026-11-21: a .try1 take
+  -- with its video.vfl survived the 2026-11-20 prune)
+  for $p in concat(glob(path_join($run, "takes*")), glob(path_join($run, "**/*.vfl")))
+    $rel = substr($p, len($run) + 1) + "/"
+    if is_dir($p) and not any($gone, fn($g) = starts_with($rel, $g)) then
+      $bytes = $bytes + tree_bytes($p)
+      push($gone, $rel)
+      if not $dry then remove_dir($p) end
+    end
+  end
+  for $f in walk($run)
+    if is_file($f) and any($heavy_ext, fn($x) = ends_with($f, $x)) then
+      $bytes = $bytes + stat($f).size
+      push($gone, substr($f, len($run) + 1))
+      if not $dry then remove($f) end
+    end
+  end
+  $total = $total + $bytes
+  if len($gone) > 0 and not $dry then
+    write_file(path_join($run, "prune.json"), json_encode({video_id: $id, pruned: date_format(time(), "%Y-%m-%dT%H:%M:%SZ", {utc: true}), bytes: $bytes, removed: $gone}, true))
+  end
+  print((if $dry then "would free " else "freed " end) + to_string(round($bytes / 1048576)) + " MiB " + $run + " (" + $id + ")")
+end
+print((if $dry then "total would free " else "total freed " end) + to_string(round($total / 1073741824 * 10) / 10) + " GiB")

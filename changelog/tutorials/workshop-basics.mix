@@ -1,0 +1,26 @@
+-- Lab tutorial: Workshop, the Bus explorer. Read-only calls only (no agent
+-- sessions, no mesh pings, nothing that changes state).
+{
+  id: "workshop-basics",
+  title: "Exploring the Bus with Workshop",
+  covers: ["apps/workshop"],
+  apps: ["workshop"],
+  target: {app_id: "dev.mixos.workshop"},
+  max_seconds: 150,
+  setup: [["workshop", "workshop.refresh", {}]],
+  steps: [
+    {id: "intro", say: "Workshop lists every service on the Bus and every command each one offers. It is the window into how MixViu talks to itself.",
+      do: [], hold: 0.8},
+    {id: "filter", say: "Filter the list to Preferences.",
+      do: [["workshop", "workshop.filter", {text: "prefs"}]], hold: 1.0},
+    {id: "select", say: "Pick a command. This one reads the current appearance settings.",
+      do: [["workshop", "workshop.select", {service: "prefs", command: "prefs.appearance"}]], hold: 1.0},
+    {id: "call", say: "Call it. The reply is plain structured data, the same answer an agent gets.",
+      do: [["workshop", "workshop.call", {}]], hold: 1.5},
+    {id: "comp", say: "Now ask the compositor which windows are open.",
+      do: [["workshop", "workshop.filter", {text: "comp.windows"}], ["workshop", "workshop.select", {service: "comp", command: "comp.windows.list"}], ["workshop", "workshop.call", {}]], hold: 1.5},
+    {id: "outro", say: "Any command you can see here, an agent can call. Workshop just lets you watch.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["workshop", "workshop.filter", {text: ""}]]
+}

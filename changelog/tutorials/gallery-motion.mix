@@ -1,0 +1,30 @@
+-- Demo: the Gallery's Motion page (mixviu #198, gold b595a670). Scene nodes
+-- declare enter/exit presets and transitions; the toolkit gives switches,
+-- lists and tabs default motion. Every change here is a Bus call: gallery.execute for
+-- the page, viu.ui.click on the authored scene node for the buttons.
+{
+  id: "gallery-motion",
+  title: "Scene motion in the Viu gallery",
+  covers: ["apps/gallery", "libraries/motion", "libraries/toolkit", "libraries/scene", "engines/viu"],
+  apps: ["gallery"],
+  target: {app_id: "dev.mixos.gallery"},
+  max_seconds: 150,
+  setup: [["gallery", "!gallery.execute", {id: "reset"}], ["gallery", "!gallery.execute", {id: "motion.page.widgets"}]],
+  steps: [
+    {id: "intro", say: "The widget gallery on the local desk, open at its Motion page. Switching to it is a tab change, and tab content fades across.",
+      do: [["gallery", "!gallery.execute", {id: "motion.page.show"}]], hold: 1.0},
+    {id: "hide", say: "Every line in this row declares how it enters and how it leaves. Hide the examples, and each one fades out. The model has already moved on; the exit is only paint.",
+      do: [["gallery", "!viu.ui.click", {id: "motion-replay"}]], hold: 1.2},
+    {id: "show", say: "Show them again. Fade, up, down, left, right, pop and drop, each its own entrance. The stagger row below starts its second item a hundred and twenty milliseconds after the first.",
+      do: [["gallery", "!viu.ui.click", {id: "motion-replay"}]], hold: 1.8},
+    {id: "toggle", say: "Flip the switch. The knob slides, and the blue line below moves, fades and turns orange together: three bound properties, each with a two hundred and forty millisecond transition.",
+      do: [["gallery", "!viu.ui.click", {id: "motion-toggle"}]], hold: 1.6},
+    {id: "rows", say: "Lists get motion by default too. Remove a row and it fades out; insert it and it fades back in.",
+      do: [["gallery", "!viu.ui.click", {id: "motion-row-toggle"}]], hold: 1.0},
+    {id: "rows-back", say: "Rows are matched by identity, so only the row that changed animates.",
+      do: [["gallery", "!viu.ui.click", {id: "motion-row-toggle"}]], hold: 1.0},
+    {id: "back", say: "And back again. All of this is declared in the scene document and driven from Mix. Turn on reduced motion, and every one of these snaps straight to its end state.",
+      do: [["gallery", "!viu.ui.click", {id: "motion-toggle"}]], hold: 1.2}
+  ],
+  cleanup: [["gallery", "gallery.execute", {id: "motion.page.widgets"}], ["gallery", "gallery.execute", {id: "reset"}]]
+}

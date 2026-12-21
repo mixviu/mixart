@@ -1,0 +1,99 @@
+-- version: 0.2.1
+-- media-lock.mix: media desk's one ship/episode lock (Fable 2026-11-27; rebuilt
+-- after Astra's round-2 review, 2026-11-30). Not run directly: media-service.mix
+-- sends this source to media desk with ssh_mix, and nightly_test.mix runs it on
+-- throwaway dirs. Bindings: $op (take|release|status), $kind (episode|ship),
+-- $token, $info (map, take only), $d (lock dir), $arb (arbiter dir).
+-- - One lock for both kinds: an episode and a ship exclude each other, and
+--   each excludes its own kind, so one directory is the whole state.
+-- - Every operation runs under the arbiter: a short mkdir mutex held for
+--   milliseconds, so check, expire, create and publish are one step and no
+--   caller ever sees a half-written lock. An arbiter older than 60 s is a
+--   crashed operation and is cleared.
+-- - Ownership is the holder's token, never a date or a SHA: take re-enters
+--   only with the same kind and token; release with a token removes only that
+--   holder's lock (no token: any lock of that kind, the old behaviour).
+-- - A lock past its `until` is expired and removed by the next operation.
+-- lint: globals op kind token info d arb
+
+fn arb_take($arb)
+  $t0 = time()
+  while time() - $t0 < 20
+    if run_argv(["mkdir", $arb]).exit_code == 0 then return true end
+    if is_dir($arb) and floor(time()) - stat($arb).mtime > 60 then
+      $rr = run_argv(["rmdir", $arb])
+      if $rr.exit_code != 0 then eprint("stale arbiter not removed: " .. trim($rr.stderr)) end
+    end
+    sleep(0.1)
+  end
+  return false
+end
+
+-- Publish info.json by rename, so a reset never leaves it half-written.
+fn put_info($d, $info)
+  $tmp = path_join($d, ".info." .. uuid())
+  write_file($tmp, json_encode($info))
+  $mv = run_argv(["mv", "-f", $tmp, path_join($d, "info.json")])
+  return $mv.exit_code == 0
+end
+
+fn held($d)
+  if not is_dir($d) then return nil end
+  $f = path_join($d, "info.json")
+  -- Missing, empty or unparseable info (a reset mid-write; GLM 2026-11-30)
+  -- is expired, never a wedge: json_parse raises on truncated input.
+  $i = {kind: "unknown", until: 0}
+  if is_file($f) then
+    try
+      $j = json_parse(read_file($f))
+      if type($j) == "map" then $i = $j end
+    catch $e
+      $i = {kind: "unknown", until: 0}
+    end
+  end
+  if ($i.until ?? 0) < floor(time()) then
+    $rr = run_argv(["rm", "-rf", $d])
+    if $rr.exit_code != 0 then return $i end
+    return nil
+  end
+  return $i
+end
+
+if not arb_take($arb) then
+  print(json_encode({ok: false, error: "lock arbiter busy for 20 s"}))
+  exit(0)
+end
+$out = {}
+$cur = held($d)
+if $op == "status" then
+  $out = {episode: if ($cur ?? {}).kind == "episode" then $cur else nil end, ship: if ($cur ?? {}).kind == "ship" then $cur else nil end, now: floor(time())}
+elif $op == "take" then
+  if $cur == nil then
+    $mk = run_argv(["mkdir", $d])
+    if $mk.exit_code == 0 then
+      $out = if put_info($d, $info) then {ok: true, lock: $info} else {ok: false, error: "info.json not published"} end
+    else
+      $out = {ok: false, error: "mkdir " .. $d .. ": " .. trim($mk.stderr)}
+    end
+  elif ($token ?? "") != "" and $cur.kind == $kind and ($cur.token ?? "") == $token then
+    $out = if put_info($d, $info) then {ok: true, lock: $info, reentered: true} else {ok: false, error: "info.json not published"} end
+  else
+    $out = {ok: false, blocked_by: $cur}
+  end
+elif $op == "release" then
+  if $cur == nil then
+    $out = {ok: true, released: nil}
+  elif $cur.kind != $kind then
+    $out = {ok: false, not_released: "held as " .. ($cur.kind ?? "?"), holder: $cur}
+  elif ($token ?? "") != "" and ($cur.token ?? "") != $token then
+    $out = {ok: false, not_released: "another holder's lock", holder: $cur}
+  else
+    $rr = run_argv(["rm", "-rf", $d])
+    $out = if $rr.exit_code == 0 then {ok: true, released: $cur} else {ok: false, error: trim($rr.stderr)} end
+  end
+else
+  $out = {ok: false, error: "unknown op " .. to_string($op)}
+end
+$ra = run_argv(["rmdir", $arb])
+if $ra.exit_code != 0 then eprint("arbiter not released: " .. trim($ra.stderr)) end
+print(json_encode($out))

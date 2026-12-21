@@ -1,0 +1,39 @@
+-- Give media desk's pipeline credentials their own account (Fable, 2026-11-27,
+-- item A): a non-login system user `media`, configured home (0700),
+-- in no session or seat group, so the recorded desk session (uid 1002)
+-- cannot read the TTS/YouTube secrets. The scripts it runs live in a
+-- root-owned bin dir: a session-writable tts.mix run as media would leak
+-- the key. Idempotent.
+--   mix media-user.mix
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$here = dirname(script_path())
+$HOME_M = $private.media_home
+$BIN = $HOME_M .. "/bin"
+$src = "if run_argv([\"id\", $user]).exit_code != 0 then
+  run_argv_must([\"useradd\", \"--system\", \"--no-create-home\", \"--home-dir\", $hm, \"--shell\", \"/usr/bin/nologin\", \"--user-group\", $user])
+end
+run_argv_must([\"install\", \"-d\", \"-m\", \"0700\", \"-o\", $user, \"-g\", $user, $hm, dirname($new)])
+run_argv_must([\"install\", \"-d\", \"-m\", \"0755\", \"-o\", \"root\", \"-g\", \"root\", $bin])
+-- the DB: move it from the session home (where today's first placement put it)
+
+
+if is_file($old) then
+  run_argv_must([\"install\", \"-m\", \"0600\", \"-o\", $user, \"-g\", $user, $old, $new])
+  run_argv_must([\"shred\", \"-u\", $old])
+  run_argv_must([\"rm\", \"-rf\", $old_root])
+end
+if not is_file($new) then raise(\"NO_DB\", \"no secrets DB at \" .. $new) end
+-- outputs media writes: TTS cache and per-call outputs
+for $d in [\"/var/tmp/adv-tts-cache\", \"/var/tmp/adv-tts-out\"]
+  run_argv_must([\"install\", \"-d\", \"-m\", \"0755\", \"-o\", $user, \"-g\", $user, $d])
+  run_argv_must([\"chown\", \"-R\", $user .. \":\" .. $user, $d])
+end
+$g = trim(run_argv_must([\"id\", \"-nG\", $user]))
+$st = stat($new)
+print(json_encode({user: $user, groups: $g, db: $new, db_mode: $st.mode, session_home_ns: is_dir($old_root)}))"
+$x = ssh_mix($private.media_host, $src, {bindings: {hm: $HOME_M, bin: $BIN, user: $private.media_user, old: $private.secrets_db,
+  new: $private.media_secrets_db, old_root: path_join($private.operator_home, $private.operator_secrets_dir)}, timeout: 120})
+if not $x.ok then raise("MEDIA_DESK", trim($x.stderr) .. " " .. trim($x.stdout)) end
+print(trim($x.stdout))

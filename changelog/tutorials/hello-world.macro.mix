@@ -1,0 +1,8 @@
+-- title: Hello world
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- Types a greeting into the document open in the app this macro runs for.
+$app = env("MIX_MACRO_APP")
+$cmd = $app .. ".type"
+$msg = json_encode({text: "Hello, world! Typed by a Mix macro over the Bus.\n"})
+send $app $cmd body=$msg timeout=10
+print("hello sent to " .. $app .. ", rc " .. to_string($rc))

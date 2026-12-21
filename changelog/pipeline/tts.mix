@@ -1,0 +1,70 @@
+-- Lab: Google Cloud TTS adapter in Mix (trial, not production).
+-- Mark 2026-11-13: Chirp 3 HD Charon, LINEAR16, rate 0.95, SSML allowed.
+-- Load the credential from the configured database at call time.
+--   mix tts.mix --text "Hello" --out /abs/out.wav [--voice V] [--rate R] [--cache DIR]
+-- Prints {path, cached, bytes, seconds}.
+
+$DEFAULT_VOICE = "en-US-Chirp3-HD-Charon"
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$DB = $private.secrets_db
+
+fn service_account()
+  $h = sqlopen($DB)
+  $rows = sqlexec($h, "SELECT password FROM secrets WHERE domain=? AND service=? AND username=? LIMIT 1", ["googleapis.com", "api", $private.tts_credential])
+  sqlclose($h)
+  if len($rows) == 0 then raise("TTS_NO_KEY", "configured TTS credential is missing") end
+  return json_parse($rows[0].password)
+end
+
+fn access_token()
+  $sa = service_account()
+  $now = time()
+  $claims = json_encode({iss: $sa.client_email, scope: "https://www.googleapis.com/auth/cloud-platform",
+    aud: "https://oauth2.googleapis.com/token", iat: $now, exp: $now + 3600})
+  $jwt = jwt_rs256_sign($claims, $sa.private_key)
+  $body = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" .. $jwt
+  $r = http_post("https://oauth2.googleapis.com/token", $body, {"Content-Type": "application/x-www-form-urlencoded"}, {timeout: 30})
+  if $r.status != 200 then raise("TTS_AUTH", "token exchange HTTP " .. to_string($r.status)) end
+  return json_parse($r.body).access_token
+end
+
+-- WAV seconds: Google's LINEAR16 reply is a canonical 44-byte RIFF header,
+-- 16-bit mono at the requested 48 kHz.
+fn wav_seconds($bytes)
+  return (bytes_len($bytes) - 44) / (48000 * 2)
+end
+
+fn synth($text, $out, $voice, $rate, $cache)
+  $key = hash_sha256($voice .. "|" .. to_string($rate) .. "|" .. $text)
+  $cpath = path_join($cache, $key .. ".wav")
+  if exists($cpath) then
+    $b = read_file_bytes($cpath)
+    write_file($out, $b)
+    return {path: $out, cached: true, bytes: bytes_len($b), seconds: wav_seconds($b)}
+  end
+  $is_ssml = contains($text, "<") and contains($text, ">")
+  $input = if $is_ssml then {ssml: if starts_with($text, "<speak>") then $text else "<speak>" .. $text .. "</speak>" end} else {text: $text} end
+  $req = json_encode({input: $input, voice: {languageCode: substr($voice, 0, 5), name: $voice},
+    audioConfig: {audioEncoding: "LINEAR16", speakingRate: $rate, pitch: 0, sampleRateHertz: 48000}})
+  $r = http_post("https://texttospeech.googleapis.com/v1/text:synthesize", $req,
+    {"Authorization": "Bearer " .. access_token(), "Content-Type": "application/json"}, {timeout: 60})
+  if $r.status != 200 then
+    raise("TTS_API", "HTTP " .. to_string($r.status) .. ": " .. substr(to_string($r.body), 0, 300))
+  end
+  $b = base64_decode(json_parse($r.body).audioContent)
+  mkdir($cache)
+  write_file($cpath, $b)
+  write_file($out, $b)
+  return {path: $out, cached: false, bytes: bytes_len($b), seconds: wav_seconds($b)}
+end
+
+$o = getopt($cli.args, {text: {arg: true}, out: {arg: true}, voice: {arg: true}, rate: {arg: true}, cache: {arg: true}})
+if $o.opts.text == nil or $o.opts.out == nil then
+  eprint("usage: tts.mix --text TEXT --out /abs/out.wav [--voice V] [--rate R] [--cache DIR]")
+  exit(64)
+end
+$cache = $o.opts.cache ?? path_join(dirname(script_path()), "cache")
+$rate = if $o.opts.rate == nil then 0.95 else to_number($o.opts.rate) end
+print(json_encode(synth($o.opts.text, $o.opts.out, $o.opts.voice ?? $DEFAULT_VOICE, $rate, $cache)))

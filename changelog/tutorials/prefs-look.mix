@@ -1,0 +1,31 @@
+-- Lab tutorial: Preferences view themes and light/dark (first trial).
+-- Data only: the runner reads it, so test mode and record mode run the same steps.
+-- Every action goes through prefs.execute. view.theme.* and view.mode.* set the
+-- window's own theme (prefs.theme), not the session look; cleanup puts the
+-- window back to following the session.
+-- Keep out of episodes until _doc/TODO-prefs.md "View-menu themes barely
+-- show" is fixed: the take does not show what the narration says.
+{
+  id: "prefs-look",
+  title: "Themes and light or dark mode in Preferences",
+  covers: ["apps/prefs"],
+  apps: ["prefs"],
+  target: {app_id: "dev.mixos.prefs"},
+  pointer: false,
+  max_seconds: 120,
+  cleanup: [["prefs", "prefs.execute", {id: "view.theme.session"}], ["prefs", "prefs.execute", {id: "view.mode.session"}]],
+  steps: [
+    {id: "intro", say: "Every MixViu app exposes its actions on the Bus. Here, a Mix script drives Preferences through prefs dot execute, exactly the way a menu, a key or an agent would.",
+      do: [], hold: 0.6},
+    {id: "open", say: "First, open Preferences on its Appearance page.",
+      do: [["prefs", "prefs.page.open", {page: "appearance"}]], hold: 0.6},
+    {id: "ocean", say: "The View menu offers a set of themes. Ocean is calm and blue.",
+      do: [["prefs", "view.theme.ocean", {}]], hold: 0.8},
+    {id: "sunset", say: "Sunset warms everything up. The whole window changes in a single frame.",
+      do: [["prefs", "view.theme.sunset", {}]], hold: 0.8},
+    {id: "dark", say: "Light or dark is a separate switch, so any theme works both ways.",
+      do: [["prefs", "view.mode.dark", {}]], hold: 0.8},
+    {id: "outro", say: "Three Bus calls, no clicks. The script that made this video is linked in the description.",
+      do: [], hold: 1.0}
+  ]
+}

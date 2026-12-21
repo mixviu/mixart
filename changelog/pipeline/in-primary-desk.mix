@@ -1,0 +1,28 @@
+-- Lab: run a Mix script inside the take desk as the operator with that desk's
+-- session env, so it talks to the desk's own Bus (comp, apps). Output is
+-- streamed.
+--   mix in-primary-desk.mix /abs/script.mix [args...]
+-- The operator home is shared with the execution environment.
+-- MIX_TAKE_DESK=nspawn|ct overrides container discovery.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$a = $cli.args
+if len($a) == 0 then
+  eprint("usage: in-primary-desk.mix /abs/script.mix [args...]")
+  exit(64)
+end
+$kind = env("MIX_TAKE_DESK", "")
+if $kind == "" then $kind = if is_dir(path_join("/var/lib/machines", $private.primary_host)) then "nspawn" else "ct" end end
+$run = ["--uid=" .. $private.session_uid, "--wait", "--pipe", "--quiet", "--collect"]
+if $kind == "nspawn" then
+  $argv = concat(["sudo", "-n", "systemd-run", "-M", $private.primary_host], $run,
+    ["--property=EnvironmentFile=/opt/mix/etc/session/" .. $private.media_session .. ".env", "/opt/mix/bin/mix"], $a)
+elif $kind == "ct" then
+  $argv = concat(["ssh", "-o", "BatchMode=yes", $private.hypervisor_host, "pct", "exec", $private.primary_ct, "--", "systemd-run"], $run,
+    ["--property=EnvironmentFile=/opt/mix/etc/session/" .. $private.primary_session .. ".env", "/opt/mix/bin/mix"], $a)
+else
+  eprint("in-primary-desk.mix: MIX_TAKE_DESK must be nspawn or ct")
+  exit(64)
+end
+exit(run_stream($argv))

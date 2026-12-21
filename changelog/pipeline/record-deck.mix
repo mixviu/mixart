@@ -1,0 +1,89 @@
+-- Desk-local take. Own every child; never borrow the real deck or compositor.
+$a=args();$job=read_json($a[0]);$out=$a[1]
+$tag="take-"..to_string(round(time()*1000))
+$comp="comp-headless";$deck="deck-"..$tag;$socket="wayland-"..$tag
+$cp=nil;$dp=nil;$rec=nil;$error=nil;$final=nil;$log=[];$window=nil;$viewport=nil
+fn call($app,$cmd,$body,$timeout)
+  send $app $cmd body=json_encode($body) timeout=$timeout
+  if $rc!=0 then raise("BUS",$cmd..": "..to_string($result)) end
+  return $reply
+end
+fn ready($name,$pid)
+  for $i in range(0,80)
+    if port_exists($name) then return end
+    if not process_alive($pid) then raise("STARTUP","child exited before registering "..$name.."; inspect take logs") end
+    sleep(0.25)
+  end
+  raise("STARTUP","Bus service not ready: "..$name)
+end
+fn stop_child($pid)
+  if $pid==nil then return end
+  $term=run_argv(["kill","-TERM",to_string($pid)])
+  if not $term.ok then return end
+  for $i in range(0,39)
+    if not process_alive($pid) then return end
+    sleep(0.1)
+  end
+  $killed=run_argv(["kill","-KILL",to_string($pid)])
+  if not $killed.ok then eprint("take child already exited: "..to_string($pid)) end
+end
+try
+  if port_exists($comp) then raise("TAKE_BUSY","comp-headless already in use") end
+  -- Private configuration: do not read or mutate KMS output settings.
+  $config=path_join($out,"headless-settings.json")
+  write_file($config,json_encode({capture_background_encoder:"ffmpeg",capture_codec:"av1",capture_encoder:"vaapi",capture_nvenc_allow_readback_fallback:false,capture_quality:"optimized",capture_refresh_rate_max:120,capture_variable_frame_rate:true,depth:8,desktop_name:"MixViu take",hdr:true,log_level:"warn",render_node:"/dev/dri/renderD128",renderer_sync:"infence",vrr:true,window_client_size_fallback:false,window_subsurface_shrinks:false}))
+  $cp=spawn(["/opt/mix/bin/viud","--headless","--size","3840x2160","--scale","2.4","--socket",$socket,"--bus-service",$comp,"--scene-service","scenes-"..$tag,"--config-file",$config],{exit_event:true,die_with_parent:true,stdout:{file:path_join($out,"headless.log")},stderr:{file:path_join($out,"headless.err")}})
+  ready($comp,$cp)
+  $dp=spawn(["/opt/mix/bin/viu","run","/opt/mix/share/mixviu/apps/deck","--service",$deck,"--comp",$comp],{exit_event:true,die_with_parent:true,env:{WAYLAND_DISPLAY:$socket},stdout:{file:path_join($out,"deck.log")},stderr:{file:path_join($out,"deck.err")}})
+  ready($deck,$dp)
+  call($deck,"deck.open",{path:$job.deck},15)
+  sleep(1)
+  $ws=filter(call($comp,"comp.windows.list",{},5).windows,fn($w)=$w.app_id=="mix.deck" or $w.app_id=="mixviu.deck")
+  if len($ws)!=1 then raise("WINDOW",json_encode($ws)) end
+  $win={id:$ws[0].id,generation:$ws[0].generation}
+  -- Initial fullscreen can precede placement and retain the default slot.
+  -- Re-enter after mapping, then verify both client and compositor geometry.
+  call($comp,"comp.window.unfullscreen",$win,5)
+  sleep(0.25)
+  call($comp,"comp.window.fullscreen",merge($win,{output:"o_headless_0"}),5)
+  call($comp,"comp.window.focus",merge($win,{raise:true}),5)
+  for $i in range(0,39)
+    $window=filter(call($comp,"comp.windows.list",{},5).windows,fn($w)=$w.id==$win.id)[0]
+    $viewport=call($deck,"deck.window.state",{},5)
+    if $window.fullscreen and $window.width==1600 and $window.height==900 and abs($viewport.pixels_per_point-2.4)<0.001 and deep_eq($viewport.size,[1600,900]) then break end
+    sleep(0.1)
+  end
+  if not $window.fullscreen or $window.width!=1600 or $window.height!=900 or abs($viewport.pixels_per_point-2.4)>=0.001 or not deep_eq($viewport.size,[1600,900]) then raise("TAKE_SIZE",json_encode({window:$window,viewport:$viewport})) end
+  $rec=call($comp,"comp.record.start",{request_id:$tag,path:path_join($out,"video.vfl"),target:{window:$win},fps:30,cursor:false,max_seconds:$job.max_seconds},15)
+  if $rec.width!=3840 or $rec.height!=2160 then raise("TAKE_SIZE",json_encode($rec)) end
+  for $sc in $job.scenes
+    $marker=call($comp,"comp.record.marker",{session:$rec.session,label:$sc.s},5)
+    call($deck,"deck.play",{slides:[$sc.s],beats:[$sc.beats]},10)
+    $played=call($comp,"comp.record.marker",{session:$rec.session,label:$sc.s..":played"},5)
+    $deadline=monotonic()+$sc.seconds+30
+    while true
+      $state=call($deck,"deck.state",{},5)
+      if $state.finished and not $state.playing and $state.slide==$sc.s then break end
+      if monotonic()>$deadline then raise("PLAY",json_encode($state)) end
+      sleep(0.25)
+    end
+    push($log,{s:$sc.s,marker:$marker,played:$played,state:$state})
+  end
+catch $e
+  $error=to_string($e)
+end
+if $rec!=nil then
+  try $final=call($comp,"comp.record.stop",{session:$rec.session},60)
+  catch $e $error=($error ?? "").."; stop: "..to_string($e) end
+end
+-- Attempt both cleanups even if one cleanup itself fails. Managed children and
+-- parent-death signals also bound their lifetime if this evaluator is killed;
+-- media-desk.mix runs it in a transient systemd control group as a final backstop.
+try stop_child($dp)
+catch $e $error=($error ?? "").."; deck cleanup: "..to_string($e) end
+try stop_child($cp)
+catch $e $error=($error ?? "").."; compositor cleanup: "..to_string($e) end
+-- Drops are evidence, not a failed take: native-deck.mix encode warns (NATIVE DROPS).
+write_file(path_join($out,"record.json"),json_encode({record_final:$final,scenes:$log,window:$window,viewport:$viewport,headless:{width:3840,height:2160,scale:2.4,output:"headless-0",service:$comp,socket:$socket,deck_service:$deck},error:$error},true))
+print(json_encode($final))
+if $error!=nil then raise("TAKE",$error) end

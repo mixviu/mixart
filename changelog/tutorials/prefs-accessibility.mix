@@ -1,0 +1,25 @@
+-- Lab tutorial: Preferences accessibility settings over the Bus. Saves and
+-- restores text scale and contrast (primary desk's own settingsd store).
+{
+  id: "prefs-accessibility",
+  title: "Bigger text and high contrast in Preferences",
+  covers: ["apps/prefs"],
+  apps: ["prefs"],
+  target: {app_id: "dev.mixos.prefs"},
+  max_seconds: 150,
+  restore: {read: "prefs.appearance", from: "current", write: "prefs.appearance.set", fields: ["text_scale", "contrast"]},
+  steps: [
+    {id: "intro", say: "Preferences is where you set up MixViu, and every setting here is also a Bus call.",
+      do: [], hold: 0.8},
+    {id: "open", say: "Open the Accessibility page.",
+      do: [["prefs", "prefs.page.open", {page: "accessibility"}]], hold: 1.0},
+    {id: "bigger", say: "Make all text a quarter bigger. Every app follows straight away.",
+      do: [["prefs", "prefs.set", {key: "accessibility.text_scale", value: 1.25}]], hold: 1.5},
+    {id: "contrast", say: "Turn on high contrast for crisper edges and stronger text.",
+      do: [["prefs", "prefs.set", {key: "appearance.contrast", value: "high"}]], hold: 1.5},
+    {id: "panel", say: "Pages for the rest of the desktop, like the panel, work the same way.",
+      do: [["prefs", "prefs.page.open", {page: "panel"}]], hold: 1.2},
+    {id: "outro", say: "Settings change at once, for every app, and an agent can make the same changes for you.",
+      do: [], hold: 1.0}
+  ]
+}

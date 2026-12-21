@@ -1,0 +1,34 @@
+-- Demo: compositor window transforms and motion (mixviu #196, gold 7ad2570f
+-- on primary desk). Every change is one comp.window.place or comp.motion.run call
+-- aimed at the gallery window by id and generation (the only window on the
+-- stage). Cleanup puts scale, opacity and offset back.
+-- 2026-11-22: on an offscreen desk the recorder does not dependably catch
+-- the in-between frames of a motion run, geometry included (TODO-viud,
+-- "Visual window motion is not recorded on an offscreen desk"). This version
+-- shows placed transforms and run end states, and says so. Restore the
+-- animated version (evidence folder, window-motion-v1.mix) once fixed.
+{
+  id: "window-motion",
+  title: "Window transforms over the Bus",
+  covers: ["engines/viud/crates/world/src/comp/animation.rs", "engines/viud/crates/policy-host/src/motion.rs", "docs/docs/spec/bus/window-place.md", "apps/gallery"],
+  apps: ["gallery"],
+  target: {app_id: "dev.mixos.gallery"},
+  max_seconds: 150,
+  setup: [["gallery", "!gallery.execute", {id: "reset"}]],
+  steps: [
+    {id: "intro", say: "The gallery again, an ordinary app. The compositor can now transform and animate any window with one Bus call. One honest note: on this offscreen desk the recorder misses the frames in between, so tonight you'll see each change land, not move.",
+      do: [], hold: 0.6},
+    {id: "scale", say: "comp dot window dot place, with a scale of seventy percent about the window's centre. Only the compositor's picture changes: the app keeps its size and is never asked to redraw.",
+      do: [["comp", "!comp.window.place", {id: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "id"]}}, generation: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "generation"]}}, scale: {factor: 0.7, anchor: "center"}}]], hold: 1.6},
+    {id: "translate", say: "A translation shifts the drawn window three hundred pixels to the left. Placement and size stay what they were; only the picture moves.",
+      do: [["comp", "!comp.window.place", {id: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "id"]}}, generation: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "generation"]}}, translate: {x: -300, y: 0}}]], hold: 1.6},
+    {id: "opacity", say: "And opacity, here sixty percent. Each field persists until it's changed or reset, so these three calls stack.",
+      do: [["comp", "!comp.window.place", {id: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "id"]}}, generation: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "generation"]}}, opacity: 0.6}]], hold: 1.6},
+    {id: "home", say: "Now one comp dot motion dot run with three tracks, scale, opacity and the sideways offset, over one second, easing it home. Here, you see where it lands.",
+      do: [["comp", "!comp.motion.run", {targets: [{window: {id: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "id"]}}, generation: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "generation"]}}, duration_ms: 1000,
+             tracks: [{property: "scale", keyframes: [{offset: 0, value: 0.7, easing: {kind: "ease_out"}}, {offset: 1, value: 1}]}, {property: "opacity", keyframes: [{offset: 0, value: 0.6}, {offset: 1, value: 1}]}, {property: "tx", keyframes: [{offset: 0, value: -300, easing: {kind: "ease_out"}}, {offset: 1, value: 0}]}]}}]}]], hold: 1.2},
+    {id: "end", say: "Presets from the shared motion library, like pop, zoom and fade, run the same way, and opening, closing and minimising can animate through preferences, off by default. The recorder gap is filed against viud.",
+      do: [], hold: 0.8}
+  ],
+  cleanup: [["comp", "comp.window.place", {id: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "id"]}}, generation: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "generation"]}}, scale: {factor: 1, anchor: "center"}, opacity: 1, translate: {x: 0, y: 0}}]]
+}

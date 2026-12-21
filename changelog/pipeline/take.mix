@@ -1,0 +1,64 @@
+-- Lab: one take on primary desk with a console switch (Mark, 2026-11-13: switch to
+-- VT4 when needed, back to VT1 when done). Always returns to VT1.
+--   mix take.mix --tutorial NAME --out /abs/take-dir [--mode stills|record|auto] [--no-vt]
+-- Tutorials live beside the pipeline. Seeds named in a tutorial's `seed`
+-- map are copied fresh before the take.
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$o = getopt($cli.args, {tutorial: {arg: true}, out: {arg: true}, mode: {arg: true}, "no-vt": {}})
+-- --no-vt: primary desk renders offscreen while inactive (PR #99), so no console switch.
+$switch = not $o.opts["no-vt"]
+$lab = dirname(script_path())
+$tdir = path_join(dirname($lab), "tutorials")
+$tut = path_join($tdir, $o.opts.tutorial .. ".mix")
+$take = $o.opts.out
+run_argv_must(["mkdir", "-p", $take])
+$tutorial = $config.tutorial($tut, $private)
+$spec = data_parse($tutorial)
+$resolved = path_join($take, basename($tut))
+write_file($resolved, $tutorial)
+for $src in keys($spec.seed ?? {})
+  run_argv_must(["mkdir", "-p", dirname($spec.seed[$src])])
+  run_argv_must(["cp", path_join($tdir, $src), $spec.seed[$src]])
+end
+$mix = "/opt/mix/bin/mix"
+
+print(run_argv_must([$mix, path_join($lab, "narrate.mix"), "--tutorial", $tut, "--out", $take], {timeout: 600}))
+$probe = path_join($lab, "probe_comp.mix")
+$rc = 1
+try
+  if $switch then run_argv_must(["sudo", "-n", "chvt", $private.media_session]) end
+  $up = false
+  for $i in range(1, 60)
+    if run_argv([$mix, path_join($lab, "in-primary-desk.mix"), $probe], {timeout: 30}).exit_code == 0 then
+      $up = true
+      break
+    end
+    sleep(1)
+  end
+  if not $up then raise("PRIMARY_DESK", "comp not on primary_desk's Bus after 60 s on VT4") end
+  sleep(1.5)
+  -- takes record alone: wait for a quiet the hypervisor (quiet.mix); a still-busy host
+  -- records anyway and leaves quiet.json for the episode notes
+  $q = run_argv([$mix, path_join($lab, "quiet.mix"), "--out", path_join($take, "quiet.json")], {timeout: 1200})
+  if $q.exit_code != 0 then eprint("take: host still busy, recording anyway: " .. trim($q.stdout)) end
+  $r = run_argv([$mix, path_join($lab, "in-primary-desk.mix"), path_join($lab, "run.mix"), "--tutorial", $resolved, "--tutorial-dir", $tdir, "--out", $take, "--mode", $o.opts.mode ?? "auto"], {timeout: 600})
+  print($r.stdout)
+  if $r.stderr != "" then eprint($r.stderr) end
+  $rc = $r.exit_code
+catch $e
+  eprint("take failed: " .. to_string($e))
+end
+if $switch then
+  $back = run_argv(["sudo", "-n", "chvt", "1"])
+  if $back.exit_code != 0 then eprint("chvt 1 failed: " .. $back.stderr) end
+end
+print("active console: " .. trim(read_file("/sys/class/tty/tty0/active")))
+if $rc != 0 then exit(1) end
+$a = run_argv([$mix, path_join($lab, "assemble.mix"), $take], {timeout: 1800})
+print($a.stdout)
+if $a.exit_code != 0 then
+  eprint($a.stderr)
+  exit(1)
+end

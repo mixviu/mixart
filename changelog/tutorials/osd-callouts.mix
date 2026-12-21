@@ -1,0 +1,42 @@
+-- Demo: Bus-driven OSD over an ordinary app (mixviu #195), with a card placed
+-- from the app's own widget rectangles (mixviu #197). Gold b595a670 on primary desk.
+-- Output takes include the OSD band. Every item is hidden in cleanup.
+{
+  id: "osd-callouts",
+  title: "On-screen display, placed by widget rectangles",
+  covers: ["engines/viud/src/osd.rs", "apps/osd", "libraries/viu/src/widget_rects.rs", "apps/gallery"],
+  apps: ["gallery"],
+  target: {app_id: "dev.mixos.gallery"},
+  max_seconds: 150,
+  setup: [["gallery", "!gallery.execute", {id: "reset"}], ["gallery", "!gallery.execute", {id: "motion.page.show"}]],
+  steps: [
+    {id: "intro", say: "Same gallery, an ordinary app. Everything that appears over it now is drawn in the compositor's new on-screen display band, and every piece of it is one Bus command.",
+      do: [], hold: 0.6},
+    {id: "title", say: "Osd dot show, with a title anchored to the top right corner of the screen, entering downwards. The small amber mark at the top left is the compositor saying: this is O S D, not an app.",
+      do: [["osd", "!osd.show", {id: "demo-title", scene: {kind: "title", text: "On-screen display", width: 420, height: 72},
+             anchor: {output: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "output"]}}, edge: "top-right", margin: 24}, enter: "down", exit: "up"}]], hold: 1.4},
+    {id: "rect", say: "Now ask the gallery where its button is. Gallery dot widgets answers with the node's id, label and rectangle, plus the window it lives in. The card takes the id and label as its text, and the button's height as its position.",
+      do: [["osd", "!osd.show", {id: "demo-card",
+             scene: {kind: "card", title: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-replay"]}, path: [0, "id"]}},
+                     text: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-replay"]}, path: [0, "label"]}}, width: 400, height: 100},
+             anchor: {window: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-replay"]}, path: [0, "window"]}},
+                      offset: {x: 200, y: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-replay"]}, path: [0, "rect", "y"]}}}},
+             enter: "left", exit: "fade"}]], hold: 1.6},
+    {id: "second", say: "A second card, for the list button further down, placed the same way. Window anchors follow the window, and draw nothing while it is hidden or minimised.",
+      do: [["osd", "!osd.show", {id: "demo-card-2",
+             scene: {kind: "card", title: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-row-toggle"]}, path: [0, "id"]}},
+                     text: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-row-toggle"]}, path: [0, "label"]}}, width: 400, height: 100},
+             anchor: {window: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-row-toggle"]}, path: [0, "window"]}},
+                      offset: {x: 220, y: {pick: {app: "gallery", cmd: "gallery.widgets", args: {ids: ["motion-row-toggle"]}, path: [0, "rect", "y"]}}}},
+             enter: "pop", exit: "fade"}]], hold: 1.4},
+    {id: "caption", say: "And a caption on the bottom edge, rising into place. Title, caption and card are the whole catalogue for now: reviewed scenes with plain text, never code.",
+      do: [["osd", "!osd.show", {id: "demo-caption", scene: {kind: "caption", text: "Drawn by the compositor, driven over the Bus", width: 620},
+             anchor: {output: {pick: {app: "comp", cmd: "comp.windows.list", path: ["windows", 0, "output"]}}, edge: "bottom", margin: 72}, enter: "up", exit: "down"}]], hold: 1.6},
+    {id: "hide", say: "Hide them, and each plays its entrance in reverse on the way out. With nothing on screen the band detaches its buffer and costs nothing.",
+      do: [["osd", "!osd.hide", {id: "demo-caption"}], ["osd", "!osd.hide", {id: "demo-card-2"}],
+           ["osd", "!osd.hide", {id: "demo-card"}], ["osd", "!osd.hide", {id: "demo-title"}]], hold: 1.6}
+  ],
+  cleanup: [["osd", "osd.hide", {id: "demo-title", exit: nil}], ["osd", "osd.hide", {id: "demo-card", exit: nil}],
+            ["osd", "osd.hide", {id: "demo-card-2", exit: nil}], ["osd", "osd.hide", {id: "demo-caption", exit: nil}],
+            ["gallery", "gallery.execute", {id: "motion.page.widgets"}]]
+}

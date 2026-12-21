@@ -1,0 +1,329 @@
+-- HTML class-pattern compiler for the nightly deck; no scene-id special cases.
+-- mix deck-structure.mix RUN [MIXVIU_SOURCE] [audit]
+$run=$cli.args[0]
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$source=$cli.args[1] ?? env("MIXVIU_SOURCE", $private.source_root)
+$audit_only=($cli.args[2] ?? "") == "audit"
+$d=require(path_join($source,"apps/gallery/deck.mix"))
+$h=require(path_join(dirname(script_path()),"deck-html.mix"))
+$html=read_file(path_join($run,"deck.html"))
+$plan=load_data(path_join($run,"episode.mix"))
+$slides=[]
+$rail_match=re_find($html,'(?s)\brail:\s*\[([0-9,\s]+)\]')
+$brand_match=re_find($html,'\bbrand:\s*"([^"]*)"')
+if len($rail_match)!=1 or len($brand_match)!=1 then raise("DECK_CONFIG","expected numeric HTML rail and brand data") end
+$chapters=map(filter(split(re_replace($rail_match[0].groups[0],'\s+',""),","),fn($v)=$v!=""),fn($v)="#"..$v)
+$brand=$h.unescape_html($brand_match[0].groups[0])
+fn element_children($ns,$id) = $h.children_elements($ns,$id)
+fn has($ns,$id,$class) = $h.classes($ns[$id],$class)
+fn nodes_with($ns,$id,$class)
+  $out=[]
+  if has($ns,$id,$class) then push($out,$id) end
+  for $c in element_children($ns,$id) $out=concat($out,nodes_with($ns,$c,$class)) end
+  return $out
+end
+fn deck_label($text,$size,$role="text")
+  return merge($d.deck_text($text,"caption",$role),{size:$size,wrap:true})
+end
+fn wrap_labels($tree)
+  if $tree.widget=="text" and $tree.mono!=true then $tree.wrap=true end
+  if $tree.children!=nil then $tree.children=map($tree.children,fn($c)=wrap_labels($c)) end
+  return $tree
+end
+fn beat($tree,$n,$fallback=nil)
+  return $h.motion($tree,$n,$fallback)
+end
+fn regular_card($ns,$id,$tight,$sizes=nil)
+  $n=$ns[$id]
+  $tone=if has($ns,$id,"before") then "bad" elif has($ns,$id,"after") then "ok" else "mut" end
+  $tree=$d.card("",[],$tone)
+  $tree.children=[];$tree.fill=true;$tree.gap=0
+  $tree.padding_left=if $tight then 23 else 33 end;$tree.padding_right=$tree.padding_left
+  $tree.padding_top=if $tight then 17 else 29 end;$tree.padding_bottom=$tree.padding_top
+  $previous=0
+  for $c in element_children($ns,$id)
+    $converted=$h.convert_node($ns,$c)
+    $t=$converted.tree
+    if $ns[$c].tag=="h3" then $t.color=if $tone=="bad" then "#f2706b" elif $tone=="ok" then "#5ad18a" else "#8d99a8" end end
+    -- The full-size card pattern uses plain compact bullets and a large stat.
+    if not $tight and $ns[$c].tag=="ul" then
+      $t.padding_top=5;$t.padding_bottom=5
+      for $i=0 to len($t.children)-1
+        $t.children[$i].children[0].primitives[0].colour="#5ad18a"
+        $text=$t.children[$i].children[1].text
+        $t.children[$i].children[1]=merge(deck_label($text,22),{grow:1,line_height:30.8})
+        $t.children[$i].children[0].h=30.8;$t.children[$i].children[0].primitives[0].centre=[6,15.4]
+      end
+      $converted.mt=0;$converted.mb=0
+    end
+    if not $tight and has($ns,$c,"stat") then
+      $t.children[0].size=54;$t.children[0].letter_spacing=-1.08
+      $t.children[0].weight=700;$t.children[0].bold=true;$t.children[0].color="#3cc8d8"
+      $t.children[1].size=17;$t.children[1].letter_spacing=1.02
+    end
+    if not $tight and $ns[$c].tag=="p" then $t=deck_label($h.plain($ns,$c),22) end
+    -- Grid-local type sizes (e.g. .pr3 .card h3/p/.caption in the run CSS).
+    if $sizes!=nil and $t.widget=="text" then
+      if $ns[$c].tag=="h3" then $t.size=$sizes.h3;$t.letter_spacing=$sizes.h3*0.08
+      elif $ns[$c].tag=="p" and has($ns,$c,"caption") then $t.size=$sizes.caption;$t.line_height=$sizes.caption*1.15
+      elif $ns[$c].tag=="p" then $t.size=$sizes.p;$t.line_height=$sizes.p*$sizes.leading;$converted.mt=$sizes.p_mt end
+    end
+    $gap=max([$previous,$converted.mt])
+    if $gap>0 then $tree.children=concat($tree.children,[{widget:"spacer",size:$gap}]) end
+    $tree.children=concat($tree.children,[$t]);$previous=$converted.mb
+  end
+  if $previous>0 then $tree.children=concat($tree.children,[{widget:"spacer",size:$previous}]) end
+  if not $tight then
+    for $i=0 to len($tree.children)-1
+      if $tree.children[$i].widget=="text" and $tree.children[$i].mono==nil then $tree.children[$i].mono=false end
+    end
+    $tree=wrap_labels($tree)
+  end
+  return beat($tree,$n)
+end
+fn overview_card($ns,$id,$found_step)
+  $cs=element_children($ns,$id)
+  $chips=[]
+  for $c in element_children($ns,$cs[1])
+    $kids=element_children($ns,$c)
+    $caption=if len($kids)>0 then $h.plain($ns,$kids[0]) else "" end
+    $value=trim(replace($h.plain($ns,$c),$caption,""))
+    $chip=$d.compact_chip($value,$caption,"text")
+    -- Boolean HTML attribute data-f is retained in the parser.
+    if $ns[$c].attrs["data-f"]!=nil then
+      $normal=$chip;$normal._beat=0;$normal._until=$found_step-1
+      push($chips,$normal)
+      $chip.outline="#f0b45a";$chip._beat=$found_step;$chip._until=$found_step
+    end
+    push($chips,$chip)
+  end
+  -- Caption-less chips (bare PR numbers) wrap in rows instead of a tall column
+  -- (Mark, 2026-11-23); captioned chips stay one per line.
+  $bare=all(element_children($ns,$cs[1]),fn($c)=len(element_children($ns,$c))==0)
+  if $bare and len($chips)>1 then $chips=[{widget:"row",wrap:true,fill:true,gap:6,children:$chips}] end
+  $tree=merge($d.compact_card(upper($h.plain($ns,$cs[0])),$chips,"mut"),{gap:9.5,padding_left:18,padding_right:18,padding_top:14,padding_bottom:14})
+  return wrap_labels($tree)
+end
+fn layout($ns,$id,$tight,$found_step)
+  $n=$ns[$id];$cs=element_children($ns,$id)
+  if has($ns,$id,"groups5") then
+    $rows=[];$cards=[]
+    -- HTML staggers the cards (data-stagger/data-child-anim on groups5); the
+    -- native cards sit inside grid rows, so give each card its own entry.
+    $a=$n.attrs;$stagger=to_number($a["data-stagger"] ?? "0");$delay0=to_number($a["data-delay"] ?? "0")
+    $child_anim=$h.motion({},{attrs:{"data-b":"0","data-anim":$a["data-child-anim"] ?? "up"}})._anim;$index=0
+    for $c in $cs
+      if not has($ns,$c,"card") then raise("GROUPS","expected cards") end
+      $card=overview_card($ns,$c,$found_step)
+      if $a["data-b"]!=nil then $card._beat=to_number($a["data-b"]);$card._delay=round(($delay0+$index*$stagger)*1000)/1000;$card._anim=$child_anim end
+      push($cards,$card);$index=$index+1
+      if len($cards)==3 then push($rows,{widget:"grid",columns:3,column_gap:14,equal_height:true,children:$cards});$cards=[] end
+    end
+    if len($cards)>0 then push($rows,{widget:"grid",columns:3,column_gap:14,equal_height:true,children:$cards}) end
+    $column=beat($d.column($rows,14.833333),$n)
+    $column._stagger=nil;$column._child_anim=nil
+    return $column
+  elif has($ns,$id,"pr3") then
+    -- Three equal cards (run CSS: grid 1fr 1fr 1fr, gap 14px, smaller type).
+    $sizes={h3:22,p:20,caption:18,leading:1.35,p_mt:4}
+    $cards=map($cs,fn($c)=if has($ns,$c,"card") then regular_card($ns,$c,$tight,$sizes) else raise("PR3","expected cards") end)
+    return beat({widget:"grid",columns:3,column_gap:14,row_gap:0,equal_height:true,identity:"deck-pr3",children:$cards},$n,0)
+  elif has($ns,$id,"card") then return regular_card($ns,$id,$tight)
+  elif has($ns,$id,"row") then
+    if len($cs)>0 and all($cs,fn($c)=has($ns,$c,"stat") or has($ns,$c,"ok") or has($ns,$c,"bad")) then
+      $stats=[]
+      for $c in $cs
+        $t=$h.convert_node($ns,$c).tree
+        $t.children[0].size=45;$t.children[0].letter_spacing=-0.9;$t.children[0].bold=true
+        $t.children[1].size=16.5;$t.children[1].letter_spacing=0.99
+        push($stats,$t)
+      end
+      return beat(wrap_labels(merge($d.row($stats,52.5),{padding_top:4.5})),$n)
+    end
+    $items=map($cs,fn($c)=layout($ns,$c,$tight,$found_step))
+    if all($cs,fn($c)=has($ns,$c,"card")) then
+      $weights=map($cs,fn($c)=if contains($ns[$c].attrs.style ?? "","flex:") then to_number(re_find($ns[$c].attrs.style,'flex:([0-9.]+)')[0].groups[0]) else 1 end)
+      $tree=$d.weighted_row($items,$weights,1408,40,map($items,fn($unused)=66))
+      $tree.align="stretch"
+      -- Match the measured full-card row, without an extra width floor.
+      $tree={widget:"row",align:"stretch",fill:true,gap:40,children:$tree.children}
+      return beat($tree,$n,0)
+    end
+    return beat({widget:"grid",columns:len($items),column_gap:40,row_gap:0,equal_height:true,identity:"deck-evidence-columns",children:$items},$n,0)
+  elif has($ns,$id,"col") then
+    -- Equal card bottoms per row (Mark, 2026-11-23): the parent grid shares the
+    -- tallest natural height; the last card of each column grows (#255).
+    return merge($d.column(map($cs,fn($c)=layout($ns,$c,$tight,$found_step)),12),{stretch_last:true})
+  end
+  raise("HTML_LAYOUT","unsupported outer element "..json_encode($n))
+end
+fn finish_slide($id,$tree,$steps,$kind="slide")
+  $flat=$h.flatten_build($tree,"root")
+  for $key in keys($flat.nodes)
+    if $flat.nodes[$key].widget=="row" and $flat.nodes[$key].align=="start" then $flat.nodes[$key].cross_align="start" end
+  end
+  return {id:$id,kind:$kind,steps:$steps,scene:$flat.nodes,build:$flat.build}
+end
+-- The opening animation is described by episode data, not a section id.
+for $part in $plan
+  if $part.kind=="sting" then push($slides,finish_slide("sting",$d.sting($part.title,$part.subtitle),1,"sting")) end
+end
+$sections=[]
+for $m in re_find($html,'(?s)<section\b[^>]*>.*?</section>')
+  $ns=$h.parse_html($m.match)
+  $section=element_children($ns,0)[0];$n=$ns[$section];$id=$n.attrs.id
+  if $id==nil then raise("SECTION_ID","missing section id") end
+  push($sections,{id:$id,nodes:$ns,section:$section})
+end
+-- Narration order is authoritative; HTML can place topic sections before intro.
+$order=[]
+for $part in $plan
+  if $part.kind=="deck" then for $sc in $part.scenes push($order,{id:$sc.s,steps:len($sc.beats)}) end end
+end
+for $case in $order
+  $matches=filter($sections,fn($s)=$s.id==$case.id)
+  if len($matches)!=1 then raise("SECTION_ID",$case.id) end
+  $ns=$matches[0].nodes;$section=$matches[0].section;$n=$ns[$section]
+  $cs=element_children($ns,$section)
+  $tight=has($ns,$section,"tight")
+  $norail=has($ns,$section,"norail")
+  $found_step=to_number($n.attrs["data-found-step"] ?? "2")
+  $children=[];$gap=6;$active=[]
+  for $c in $cs
+    if has($ns,$c,"kicker") then
+      $prs=[];$area="";$mark=false
+      for $k in $ns[$c].children
+        if $ns[$k].tag=="text" then $area=$area..$h.plain($ns,$k)
+        elif has($ns,$k,"pr") then
+          $role=if has($ns,$k,"b") then "blue" elif has($ns,$k,"v") then "violet" elif has($ns,$k,"a") then "warn" else "acc" end
+          $text=$h.plain($ns,$k);push($prs,{text:$text,role:$role});push($active,$text)
+        elif $ns[$k].tag=="svg" then $mark=true end
+      end
+      $header=$d.header(trim($area),$prs,$mark)
+      if len($prs)>0 then $header.children=concat(slice($header.children,1),[$header.children[0]]) end
+      push($children,beat(wrap_labels($header),$ns[$c],0))
+    elif $ns[$c].tag=="h1" then
+      $small=filter(element_children($ns,$c),fn($k)=$ns[$k].tag=="small")
+      $subtitle=if len($small)>0 then $h.plain($ns,$small[0]) else "" end
+      $title=trim(replace($h.plain($ns,$c),$subtitle,""))
+      $size=if $tight then 54 elif $subtitle!="" then 66 else 68 end
+      $heading=merge(deck_label($title,$size),{weight:600})
+      if $subtitle=="" then
+        $heading.line_height=round($size*108)/100;$heading.letter_spacing=$size*(-0.01)
+        push($children,{widget:"spacer",size:if $tight then 12 else 18 end})
+      end
+      push($children,beat($heading,$ns[$c],0))
+      if $subtitle!="" then push($children,beat(deck_label($subtitle,30,"mut"),$ns[$c],0))
+      else push($children,{widget:"spacer",size:if $tight then 16 else 28 end}) end
+    elif has($ns,$c,"topic-card") then
+      $number=nodes_with($ns,$c,"topic-no")[0];$title=nodes_with($ns,$c,"topic-title")[0];$sub=nodes_with($ns,$c,"topic-sub")[0]
+      push($children,beat(wrap_labels($d.topic($h.plain($ns,$number),$h.plain($ns,$title),$h.plain($ns,$sub))),$ns[$c],0))
+    elif has($ns,$c,"center") then
+      $hero=nodes_with($ns,$c,"hero")[0];$sub=nodes_with($ns,$c,"sub")[0];$link=nodes_with($ns,$c,"closing")[0]
+      $hero_runs=[]
+      for $k in $ns[$hero].children push($hero_runs,{text:$h.plain($ns,$k),color:if $ns[$k].tag=="span" then "#3cc8d8" else "#e8edf3" end}) end
+      push($children,beat(wrap_labels($d.closing($hero_runs,$h.plain($ns,$sub),$h.plain($ns,$link))),$ns[$c],0))
+    elif has($ns,$c,"row") or has($ns,$c,"groups5") or has($ns,$c,"pr3") then
+      -- Honour an explicit row margin-top as a spacer, as the HTML does (Mark, 2026-12-06:
+      -- stacked rows of cards touched in the native render; tight slides use gap 0).
+      $mt=re_find($ns[$c].attrs.style ?? "","margin-top:([0-9]+)px")
+      if len($mt)>0 and to_number($mt[0].groups[0])>0 then push($children,{widget:"spacer",size:to_number($mt[0].groups[0])}) end
+      push($children,layout($ns,$c,$tight,$found_step))
+    elif contains($ns[$c].attrs.style ?? "","text-align:center") then
+      push($children,{widget:"spacer",size:24})
+      push($children,beat(merge(deck_label($h.plain($ns,$c),40,"mut"),{fill:true,align:"center",line_height:46}),$ns[$c]))
+    else raise("HTML_LAYOUT",json_encode($ns[$c])) end
+  end
+  if $tight or any($cs,fn($c)=$ns[$c].tag=="h1" and len(filter(element_children($ns,$c),fn($k)=$ns[$k].tag=="small"))==0) then $gap=0 end
+  $body=merge($d.column($children,$gap),{height:792,fill:true,padding_left:26,padding_right:26})
+  $roots=[$body]
+  if not $norail then
+    $rail=$d.compact_rail($chapters,"",$brand)
+    for $i=0 to len($chapters)-1
+      if contains($active,$chapters[$i]) then $rail.children[0].children[$i]=$d.compact_rail([$chapters[$i]],$chapters[$i],"").children[0].children[0] end
+    end
+    push($roots,wrap_labels($rail))
+  end
+  $tree={widget:"column",children:$roots,gap:0,min_width:1600,height:900,padding_left:70,padding_right:70,padding_top:64,background:"#0d1117"}
+  push($slides,finish_slide($case.id,$tree,$case.steps))
+end
+$doc={schema:"deck.v1",slides:$slides}
+fn structure_facts($slide)
+  $cards=[];$grids=[];$seen={};$todo=["root"]
+  while len($todo)>0
+    $key=$todo[0];$todo=slice($todo,1)
+    if $seen[$key]!=nil then raise("SCENE_TREE","cycle or repeated child "..$key) end
+    $seen[$key]=true
+    $node=$slide.scene[$key]
+    if $node==nil then raise("SCENE_TREE","missing "..$key) end
+    if $node.background=="#161d27" and $node.radius==18 then
+      $frame={}
+      for $k in ["widget","padding_left","padding_right","padding_top","padding_bottom","outline","outline_width","radius","height","fill","grow","basis","gap"] $frame[$k]=$node[$k] end
+      push($cards,$frame)
+    end
+    if $node.widget=="grid" then push($grids,{columns:$node.columns,column_gap:$node.column_gap,row_gap:$node.row_gap,equal_height:$node.equal_height ?? false,children:len($node.children ?? [])}) end
+    $todo=concat($node.children ?? [],$todo)
+  end
+  $tree=$h.unpack($slide.scene,"root")
+  $body=$tree.children[0] ?? {}
+  $has_rail=len($tree.children ?? [])==2 and $tree.children[1].widget=="row" and $tree.children[1].justify=="between"
+  $has_header=(($body.children ?? [])[0] ?? {}).widget=="row"
+  $footer=if $has_rail then ($tree.children[1].children[1] ?? {}) else {} end
+  return {card_count:len($cards),cards:$cards,grids:$grids,header:$has_header,rail:$has_rail,footer:(($footer.children ?? [])[0] ?? {}).widget=="text"}
+end
+fn assert_contract($slide,$facts,$section)
+  if $slide.kind=="sting" then return nil end
+  $ns=$section.nodes;$id=$section.section
+  $tree=$h.unpack($slide.scene,"root");$body=$tree.children[0]
+  $root_tokens={widget:"column",min_width:1600,height:900,padding_left:70,padding_right:70,padding_top:64,gap:0,background:"#0d1117"}
+  for $k in keys($root_tokens) if not deep_eq($tree[$k],$root_tokens[$k]) then raise("STRUCTURE_PARITY",$slide.id..": root "..$k) end end
+  if $body.height!=792 or $body.padding_left!=26 or $body.padding_right!=26 or $body.fill!=true then raise("STRUCTURE_PARITY",$slide.id..": body frame") end
+  $need_header=len(nodes_with($ns,$id,"kicker"))>0
+  $need_rail=not has($ns,$id,"norail")
+  if $facts.header!=$need_header or $facts.rail!=$need_rail or $facts.footer!=$need_rail then raise("STRUCTURE_PARITY",$slide.id..": header/rail/footer") end
+  $cards=nodes_with($ns,$id,"card")
+  if $facts.card_count!=len($cards) then raise("STRUCTURE_PARITY",$slide.id..": card count") end
+  $groups=len(nodes_with($ns,$id,"groups5"))>0
+  $tight=has($ns,$id,"tight")
+  for $i=0 to len($cards)-1
+    $f=$facts.cards[$i];$c=$cards[$i]
+    $x=if $groups then 18 elif $tight then 23 else 33 end
+    $y=if $groups then 14 elif $tight then 17 else 29 end
+    $outline=if has($ns,$c,"before") then "#5a2b2b" elif has($ns,$c,"after") then "#24513a" else "#26303d" end
+    if $f.padding_left!=$x or $f.padding_right!=$x or $f.padding_top!=$y or $f.padding_bottom!=$y or $f.radius!=18 or $f.outline_width!=1 or $f.outline!=$outline then raise("STRUCTURE_PARITY",$slide.id..": card frame "..to_string($i)) end
+  end
+  if $groups then
+    $grids=$facts.grids
+    if len($grids)!=ceil(len($cards)/3) or any($grids,fn($g)=$g.columns!=3 or $g.column_gap!=14 or $g.equal_height!=true or $g.children>3) then raise("STRUCTURE_PARITY",$slide.id..": overview grid") end
+  elif $tight then
+    $grids=filter($body.children,fn($n)=$n.widget=="grid")
+    $rows=filter(element_children($ns,$id),fn($c)=has($ns,$c,"row") or has($ns,$c,"pr3"))
+    if len($grids)!=len($rows) then raise("STRUCTURE_PARITY",$slide.id..": outer grid count") end
+    for $i=0 to len($rows)-1
+      if has($ns,$rows[$i],"pr3") then
+        if $grids[$i].columns!=3 or $grids[$i].column_gap!=14 or $grids[$i].equal_height!=true or len($grids[$i].children)!=len(element_children($ns,$rows[$i])) then raise("STRUCTURE_PARITY",$slide.id..": pr3 grid") end
+      elif $grids[$i].columns!=len(element_children($ns,$rows[$i])) or $grids[$i].column_gap!=40 or $grids[$i].equal_height!=true or any($grids[$i].children,fn($n)=$n.widget!="column" or $n.stretch_last!=true or $n.gap!=12) then raise("STRUCTURE_PARITY",$slide.id..": column grid") end
+    end
+  end
+end
+-- Audit the saved document, not a self-reported manifest. Node names are not
+-- part of the contract; child topology, ports and rendered text/spans are.
+$actual=if $audit_only then read_json(path_join($run,"deck.json")) else $doc end
+$audit=[]
+for $expected in $doc.slides
+  $matches=filter($actual.slides,fn($s)=$s.id==$expected.id)
+  if len($matches)!=1 then raise("STRUCTURE_PARITY","missing or duplicate "..$expected.id) end
+  $saved=$matches[0]
+  $ef=structure_facts($expected);$af=structure_facts($saved)
+  $html_section=filter($sections,fn($s)=$s.id==$expected.id)
+  if $expected.kind!="sting" then assert_contract($saved,$af,$html_section[0]) end
+  $equal=deep_eq($ef,$af) and deep_eq($h.unpack($expected.scene,"root"),$h.unpack($saved.scene,"root")) and $expected.steps==$saved.steps
+  push($audit,{scene:$expected.id,expected:$ef,actual:$af,equal:$equal})
+end
+if len($actual.slides)!=len($doc.slides) then raise("STRUCTURE_PARITY","extra slides") end
+write_file(path_join($run,"structure-audit.json"),json_encode($audit,true))
+if any($audit,fn($a)=not $a.equal) then raise("STRUCTURE_PARITY",join(map(filter($audit,fn($a)=not $a.equal),fn($a)=$a.scene),",")) end
+if not $audit_only then write_file(path_join($run,"deck.json"),json_encode($doc,true)) end
+print({slides:len($slides),structure:if $audit_only then "audit" else "generated" end})

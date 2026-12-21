@@ -1,0 +1,289 @@
+-- Shared HTML parser and native content constructors. No output side effects.
+$run=$cli.args[0]
+$config = require("changelog-config.mix")
+$cli = $config.start(args())
+$private = $cli.data
+$source=$cli.args[1] ?? env("MIXVIU_SOURCE", $private.source_root)
+$d=require(path_join($source,"apps/gallery/deck.mix"))
+fn unescape_html($s)
+  $out="";$pos=0
+  for $m in re_find($s,'&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*);')
+    $out=$out..substr($s,$pos,$m.start-$pos)
+    $entity=$m.groups[0]
+    $named={lt:"<",gt:">",amp:"&",quot:'"',apos:"'",nbsp:" ",ndash:"–",mdash:"—",times:"×",rarr:"→",middot:"·"}
+    if starts_with($entity,"#x") then
+      $value=0
+      for $digit in filter(split(lower(substr($entity,2)),""),fn($d)=$d!="") $value=$value*16+index_of("0123456789abcdef",$digit) end
+      $out=$out..chr($value)
+    elif starts_with($entity,"#") then $out=$out..chr(to_number(substr($entity,1)))
+    elif $named[$entity]!=nil then $out=$out..$named[$entity]
+    else raise("HTML_ENTITY","unsupported &"..$entity..";") end
+    $pos=$m.end
+  end
+  return $out..substr($s,$pos)
+end
+fn parse_html($s)
+  $nodes=[{tag:"root",attrs:{},children:[]}];$stack=[0]
+  for $m in re_find($s,'(?s)<[^>]+>|[^<]+')
+    $v=$m.match
+    if starts_with($v,"<!--") then continue end
+    if starts_with($v,"</") then $stack=slice($stack,0,len($stack)-1);continue end
+    $n={tag:"text",text:$v,attrs:{},children:[]}
+    if starts_with($v,"<") then
+      $n.tag=re_find($v,'^<([a-zA-Z0-9]+)')[0].groups[0]
+      for $a in re_find($v,'([a-zA-Z0-9_-]+)="([^"]*)"') $n.attrs[$a.groups[0]]=$a.groups[1] end
+      for $a in re_find($v,'\s(data-[a-zA-Z0-9_-]+)(?:\s|/?>)') $n.attrs[$a.groups[0]]=true end
+    end
+    $parent=$stack[len($stack)-1];$id=len($nodes)
+    $nodes[$parent].children=concat($nodes[$parent].children,[$id]);push($nodes,$n)
+    if $n.tag!="text" and not contains(["img","br","hr"],$n.tag) and not ends_with($v,"/>") then push($stack,$id) end
+  end
+  return $nodes
+end
+fn plain($ns,$id,$pre=false)
+  $n=$ns[$id]
+  if $n.tag=="text" then return unescape_html($n.text) end
+  if contains(split($n.attrs.class ?? ""," "),"count") then return grouped_number($n.attrs["data-to"]) end
+  $s=""
+  for $c in $n.children $s=$s..plain($ns,$c,$pre) end
+  return if $pre then $s else trim(re_replace($s,"\\s+"," ")) end
+end
+fn grouped_number($s)
+  $parts=[]
+  while len($s)>3 push($parts,substr($s,len($s)-3));$s=substr($s,0,len($s)-3) end
+  push($parts,$s)
+  return join(reverse($parts),",")
+end
+fn classes($n,$c)
+  return contains(split($n.attrs.class ?? ""," "),$c)
+end
+fn colour_for($n,$fallback="#e8edf3")
+  $colours={ok:"#5ad18a",bad:"#f2706b",to:"#5ad18a",from:"#f2706b",a:"#8d99a8",acc:"#3cc8d8",mut:"#8d99a8",k:"#ff8fa3",s:"#a5e07a",v:"#f6c177",f:"#7fd4ff",c:"#6b7787"}
+  for $c in split($n.attrs.class ?? ""," ") if $colours[$c]!=nil then return $colours[$c] end end
+  return $fallback
+end
+fn text_node($text,$size,$colour="#e8edf3")
+  return {widget:"text",text:$text,size:$size,color:$colour,font:"Liberation Sans",mono_font:"Noto Sans Mono",weight:400,wrap:true}
+end
+-- HTML entrance attributes as deck.v1 build fields. CSS gives [data-b] without
+-- data-anim the "up" entrance; deck.v1 defaults to fade, so name it. HTML-only
+-- effects map to the nearest native one. A fallback beat (no data-b: always
+-- visible in HTML) keeps the loader default.
+fn motion($tree,$n,$fallback=nil)
+  $a=$n.attrs;$names={drop:"down",flip:"pop",spin:"pop"}
+  if $a["data-b"]==nil then
+    if $fallback!=nil then $tree._beat=$fallback end
+    return $tree
+  end
+  $tree._beat=to_number($a["data-b"])
+  $anim=$a["data-anim"] ?? "up";$tree._anim=$names[$anim] ?? $anim
+  if $a["data-delay"]!=nil then $tree._delay=to_number($a["data-delay"]) end
+  if $a["data-stagger"]!=nil then $tree._stagger=to_number($a["data-stagger"]) end
+  if $a["data-child-anim"]!=nil then $c=$a["data-child-anim"];$tree._child_anim=$names[$c] ?? $c end
+  return $tree
+end
+fn runs($ns,$id,$mono=false,$colour="#e8edf3",$pre=false)
+  $n=$ns[$id];$mono=$mono or classes($n,"mono");$colour=colour_for($n,$colour)
+  if $n.tag=="text" or classes($n,"count") then
+    $text=if classes($n,"count") then grouped_number($n.attrs["data-to"]) else unescape_html($n.text) end
+    if not $pre then $text=re_replace($text,"\\s+"," ") end
+    return [{text:$text,mono:$mono,color:$colour}]
+  end
+  $out=[]
+  for $c in $n.children $out=concat($out,runs($ns,$c,$mono,$colour,$pre)) end
+  return $out
+end
+fn children_elements($ns,$id)
+  return filter($ns[$id].children,fn($c)=$ns[$c].tag!="text")
+end
+fn convert_node($ns,$id)
+  $n=$ns[$id];$cs=children_elements($ns,$id);$text=plain($ns,$id);$style=$n.attrs.style ?? ""
+  $tree=nil;$mt=0;$mb=0
+  if $n.tag=="h3" then
+    $tree=merge(text_node(upper($text),24,"#8d99a8"),{weight:500,letter_spacing:1.92});$mb=16
+    if classes($n,"mono") or any($cs,fn($c)=classes($ns[$c],"mono")) then $tree.mono=true;$tree.font="Noto Sans Mono" end
+  elif $n.tag=="p" then
+    $caption=classes($n,"caption")
+    $tree=text_node($text,if $caption then 21 else 22 end,if $caption then "#8d99a8" else "#e8edf3" end)
+    $tree.spans=runs($ns,$id,false,$tree.color)
+    if $caption then $tree.line_height=24.15 end
+    $mt=if $caption then 8 else 0 end
+  elif $n.tag=="ul" then
+    $rows=[]
+    for $c in $cs
+      $text=merge(text_node(plain($ns,$c),22),{spans:runs($ns,$c),line_height:30.8,grow:1})
+      if any($text.spans,fn($r)=$r.mono) then $text.line_height=32.3 end
+      -- The dot sits on the first line's centre line, not the box top.
+      $dot={widget:"drawing",w:12,h:$text.line_height,primitives:[{kind:"ellipse",centre:[6,$text.line_height/2],radius:[6,6],colour:if classes($n,"g") then "#5ad18a" elif classes($n,"r") then "#f2706b" else "#3cc8d8" end}]}
+      push($rows,{widget:"row",align:"start",gap:22,fill:true,padding_top:10,padding_bottom:10,children:[$dot,$text]})
+    end
+    $tree={widget:"column",fill:true,gap:5,children:$rows};$mt=5;$mb=5
+  elif $n.tag=="pre" then
+    $hl=[]
+    -- Parse line fragments so nested syntax spans do not lose the line band.
+    $raw="";for $c in $n.children $raw=$raw..plain($ns,$c,true) end
+    for $c in $cs if classes($ns[$c],"hl") then
+      $prefix=index_of($raw,plain($ns,$c,true));push($hl,len(split(substr($raw,0,$prefix),"\n"))-1)
+    end end
+    $code=[];$line_runs=[]
+    for $run in runs($ns,$id,true,"#cdd6e0",true)
+      $pieces=split($run.text,"\n");$piece_index=0
+      for $piece in $pieces
+        if $piece_index>0 then push($code,$line_runs);$line_runs=[] end
+        push($line_runs,merge($run,{text:$piece}));$piece_index=$piece_index+1
+      end
+    end
+    push($code,$line_runs)
+    $tree=$d.code($code,$hl,18,27,17,48)
+    $tree.padding_top=13;$tree.padding_bottom=13
+  elif $n.tag=="table" then
+    $rows=[]
+    $table_rows=[]
+    for $row in $cs $table_rows=concat($table_rows,if contains(["thead","tbody","tfoot"],$ns[$row].tag) then children_elements($ns,$row) else [$row] end) end
+    $cs=$table_rows
+    for $row in $cs
+      $cells=[];for $cell in children_elements($ns,$row) push($cells,[plain($ns,$cell),if classes($ns[$cell],"ok") then "ok" elif classes($ns[$cell],"bad") then "bad" elif $ns[$cell].tag=="th" then "mut" else "text" end]) end
+      push($rows,$cells)
+    end
+    $tree=$d.compact_table($rows)
+  elif classes($n,"flow") then
+    $nodes=[]
+    for $c in $cs if classes($ns[$c],"node") then
+      $kids=children_elements($ns,$c);$heading=plain($ns,$kids[0]);$body=""
+      for $k in $ns[$c].children if $ns[$k].tag=="text" then $body=$body..plain($ns,$k,true) end end
+      push($nodes,{label:$heading,text:trim($body),role:if classes($ns[$c],"r") then "bad" elif classes($ns[$c],"g") then "ok" elif classes($ns[$c],"a") then "acc" else "line" end})
+    end end
+    $tree=$d.compact_flow($nodes)
+    -- compact_flow children alternate node/arrow exactly like the HTML children.
+    if len($tree.children)==len($cs) then for $i=0 to len($cs)-1 $tree.children[$i]=motion($tree.children[$i],$ns[$cs[$i]]) end end
+  elif classes($n,"chips") then
+    $chips=[]
+    for $c in $cs
+      $labels=children_elements($ns,$c)
+      $caption=if len($labels)>0 then plain($ns,$labels[len($labels)-1]) else "" end
+      $label=trim(replace(plain($ns,$c),$caption,""))
+      push($chips,$d.compact_chip($label,$caption,"text"))
+    end
+    $tree={widget:"column",gap:6,children:$chips}
+  elif classes($n,"verbs") then
+    $tree=$d.compact_tags(map($cs,fn($c)=plain($ns,$c)));$mt=6
+  elif classes($n,"stat") then
+    $small=filter($cs,fn($k)=$ns[$k].tag=="small")[0]
+    $value=trim(replace(plain($ns,$id),plain($ns,$small),""))
+    $tree=$d.deck_stat($value,plain($ns,$small),if classes($n,"ok") then "ok" elif classes($n,"bad") then "bad" else "text" end,false)
+  elif classes($n,"statrow") then
+    $stats=[]
+    for $c in $cs
+      $small=filter(children_elements($ns,$c),fn($k)=$ns[$k].tag=="small")[0]
+      $value=trim(replace(plain($ns,$c),plain($ns,$small),""))
+      $stat=$d.deck_stat($value,plain($ns,$small),if classes($ns[$c],"ok") then "ok" else "text" end,false)
+      $stat.children[0].size=54;$stat.children[0].letter_spacing=-1.08;$stat.children[1].size=17;$stat.children[1].letter_spacing=1.02
+      push($stats,$stat)
+    end
+    $tree=merge($d.row($stats,44),{align:"start"});$mt=8
+  elif classes($n,"vs") then
+    $size=52;$m=re_find($style,"font-size:([0-9]+)px");if len($m)>0 then $size=to_number($m[0].groups[0]) end
+    $parts=[]
+    for $c in $cs
+      $small=$ns[$c].tag=="small";$arrow=classes($ns[$c],"a")
+      $t=text_node(plain($ns,$c),if $small then 20 elif $arrow then 38 else $size end,colour_for($ns[$c],if $small then "#8d99a8" else "#e8edf3" end))
+      $t.wrap=false;$t.weight=if $small then 400 else 700 end
+      if $small then $t.text=" "..$t.text end
+      push($parts,$t)
+    end
+    $tree=merge($d.row($parts,16),{align:"baseline"})
+    if $size<=42 and any($cs,fn($c)=$ns[$c].tag=="small") then $tree.padding_bottom=1 end
+  elif classes($n,"shot") then
+    -- Size from the PNG header (IHDR width/height, big-endian bytes 16..23), natively:
+    -- no ImageMagick on the orchestrator (primary desk) or media desk (2026-12-06).
+    $img=$ns[$cs[0]];$png=read_file_bytes(path_join($run,$img.attrs.src))
+    if bytes_len($png)<24 or bytes_to_hex(slice($png,0,8))!="89504e470d0a1a0a" then raise("SHOT","screenshot is not a PNG: "..$img.attrs.src) end
+    $wh=[0,0];for $i=16 to 19 $wh[0]=$wh[0]*256+$png[$i] end;for $i=20 to 23 $wh[1]=$wh[1]*256+$png[$i] end
+    $tree={widget:"image",src:$img.attrs.src,w:638,h:638*$wh[1]/$wh[0]}
+  elif classes($n,"tree") then
+    -- deck.css .tree: mono lines at line-height 1.75; inline .tag pills
+    -- (24px mono, padding 3px 12px, radius 8, panel fill, line outline).
+    $size=29;$m=re_find($style,"font-size:([0-9]+)px");if len($m)>0 then $size=to_number($m[0].groups[0]) end
+    $rows=[]
+    for $line in $cs
+      $parts=[];$lead=""
+      for $k in $ns[$line].children
+        if $ns[$k].tag=="span" and classes($ns[$k],"tag") then
+          if trim($lead)!="" then $t=text_node(re_replace($lead,"\\s+$",""),$size,"#e8edf3");$t.mono=true;$t.font="Noto Sans Mono";$t.wrap=false;push($parts,$t) end
+          $lead=""
+          $tag=merge(text_node(plain($ns,$k),24,"#cfe3ff"),{mono:true,font:"Noto Sans Mono",wrap:false})
+          push($parts,{widget:"column",gap:0,children:[$tag],padding_left:12,padding_right:12,padding_top:3,padding_bottom:3,background:"#0e141c",outline:"#26303d",outline_width:1,radius:8})
+        else $lead=$lead..plain($ns,$k,true) end
+      end
+      if trim($lead)!="" then $t=text_node(re_replace($lead,"\\s+$",""),$size,colour_for($ns[$line]));$t.mono=true;$t.font="Noto Sans Mono";$t.wrap=false;push($parts,$t) end
+      push($rows,{widget:"row",gap:12,align:"center",cross_align:"center",min_height:$size*1.75,children:$parts})
+    end
+    $tree={widget:"column",gap:0,children:$rows}
+  elif $n.tag=="div" and classes($n,"mono") then
+    -- A mono block (e.g. `.reply`): plain mono lines split at <br>, spans keep
+    -- their accent colours; size and line-height come from the inline style.
+    $size=18;$m=re_find($style,"font-size:([0-9]+)px");if len($m)>0 then $size=to_number($m[0].groups[0]) end
+    $leading=$size*1.5;$m=re_find($style,"line-height:([0-9.]+)(px)?");if len($m)>0 then $leading=if $m[0].groups[1]=="px" then to_number($m[0].groups[0]) else $size*to_number($m[0].groups[0]) end end
+    $lines=[[]]
+    for $c in $n.children
+      if $ns[$c].tag=="br" then push($lines,[]) else $lines[len($lines)-1]=concat($lines[len($lines)-1],runs($ns,$c,true,"#e8edf3",false)) end
+    end
+    $items=[]
+    for $line in filter($lines,fn($l)=trim(join(map($l,fn($r)=$r.text),""))!="")
+      $line[0].text=re_replace($line[0].text,"^\\s+","");$line[len($line)-1].text=re_replace($line[len($line)-1].text,"\\s+$","")
+      $t=text_node(join(map($line,fn($r)=$r.text),""),$size);$t.spans=$line;$t.mono=true;$t.font="Noto Sans Mono";$t.line_height=$leading
+      push($items,$t)
+    end
+    $tree={widget:"column",gap:0,children:$items}
+  else raise("UNSUPPORTED_HTML",json_encode($n)) end
+  $m=re_find($style,"margin-top:([0-9]+)px");if len($m)>0 then $mt=to_number($m[0].groups[0]) end
+  $m=re_find($style,"margin:([0-9]+)px 0(?: ([0-9]+)px)?")
+  if len($m)>0 then $mt=to_number($m[0].groups[0]);$mb=if $m[0].groups[1]!=nil then to_number($m[0].groups[1]) else 0 end end
+  $tree=motion($tree,$n)
+  return {tree:$tree,mt:$mt,mb:$mb}
+end
+fn flatten_build($tree,$id)
+  $nodes={};$build={};$node={}
+  for $k in keys($tree) if not starts_with($k,"_") and $k!="children" then $node[$k]=$tree[$k] end end
+  if $tree._beat!=nil then
+    $build[$id]={b:$tree._beat}
+    for $pair in [["_anim","anim"],["_delay","delay"],["_stagger","stagger"],["_child_anim","child_anim"]]
+      if $tree[$pair[0]]!=nil then $build[$id][$pair[1]]=$tree[$pair[0]] end
+    end
+  end
+  if $tree._until!=nil then $build[$id].until=$tree._until end
+  if $tree.children!=nil then
+    $node.children=[];$j=0
+    for $c in $tree.children
+      $key=$id..".r3."..to_string($j);$j=$j+1
+      $result=flatten_build($c,$key);$nodes=merge($nodes,$result.nodes);$build=merge($build,$result.build);$node.children=concat($node.children,[$key])
+    end
+  end
+  $nodes[$id]=$node
+  return {nodes:$nodes,build:$build}
+end
+$audit=[]
+fn tree_text($tree)
+  $s=if $tree.spans!=nil then join(map($tree.spans,fn($span)=$span.text),"") else $tree.text ?? "" end
+  for $child in $tree.children ?? [] $s=$s..tree_text($child) end
+  return $s
+end
+fn unpack($scene,$key,$build={},$step=nil)
+  $tree=$scene[$key]
+  if $tree.children!=nil then $tree.children=map(filter($tree.children,fn($child)=$step==nil or ($build[$child] ?? {}).until==nil or $build[$child].until>=$step),fn($child)=unpack($scene,$child,$build,$step)) end
+  return $tree
+end
+-- CSS uppercases headings, flow labels and stat captions, never code/body text.
+fn source_text($ns,$id,$parent="")
+  $n=$ns[$id]
+  if $n.tag=="text" or classes($n,"count") then return plain($ns,$id,true) end
+  $s=""
+  for $c in $n.children $s=$s..source_text($ns,$c,if classes($n,"node") then "node" else $n.tag end) end
+  if $n.tag=="h3" or $n.tag=="b" and $parent=="node" then return upper($s) end
+  -- Stat captions are direct small children; comparison small stays sentence case.
+  if classes($n,"stat") then
+    $s=""
+    for $c in $n.children $s=$s..if $ns[$c].tag=="small" then upper(plain($ns,$c,true)) else source_text($ns,$c,$n.tag) end end
+  end
+  return $s
+end

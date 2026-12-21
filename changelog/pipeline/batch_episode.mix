@@ -1,0 +1,300 @@
+-- version: 0.1.0
+$config = require("changelog-config.mix")
+-- Pending batches and their upload receipts. Both orchestrators hold the
+-- same hub lock while changing pending.json and last-cut.
+fn load($path) = if is_file($path) then json_parse(read_file($path)) else {} end
+
+fn atomic_write($path, $content)
+  mkdir(dirname($path), {parents: true})
+  return write_atomic($path, $content, {durability: "file"})
+end
+
+fn save($path, $value) = atomic_write($path, json_encode($value, true) .. "\n")
+
+fn pending_path($hub) = path_join($hub, "_var/episode/pending.json")
+fn receipt_path($hub, $pr) = path_join($hub, "_var/episode/batch-" .. to_string($pr) .. ".json")
+fn pending($hub)
+  if not is_file(pending_path($hub)) then return [] end
+  $rows = load(pending_path($hub)).batches
+  -- A completed runner can remove the file between is_file() and load().
+  if $rows == nil and not is_file(pending_path($hub)) then return [] end
+  if type($rows) != "list" or not all($rows, fn($p) = type($p.pr) == "number" and type($p.date) == "string") then
+    raise("BATCH", "invalid pending batch state in " .. pending_path($hub))
+  end
+  return $rows
+end
+
+fn save_pending($hub, $batches)
+  $p = pending_path($hub)
+  if len($batches) > 0 then save($p, {batches: $batches})
+  elif is_file($p) then remove($p)
+  end
+end
+
+fn lock_path($hub) = path_join($hub, "_var/episode/nightly.lock")
+
+fn lock_run($hub, $wait = 0)
+  $dir = path_join($hub, "_var/episode")
+  mkdir($dir, {parents: true})
+  return flock(lock_path($hub), {create: true, wait: $wait})
+end
+
+-- Serialize short pending-file edits independently of the long-running
+-- hub lock, so a runner that timed out waiting can still latch its notice.
+fn update_pending($hub, $edit)
+  $path = path_join($hub, "_var/episode/pending.lock")
+  mkdir(dirname($path), {parents: true})
+  if not flock($path, {create: true, wait: 5}) then raise("LOCK", "pending batch state is busy") end
+  try
+    $before = pending($hub)
+    $after = $edit($before)
+    $changed = not deep_eq($before, $after)
+    if $changed then save_pending($hub, $after) end
+    funlock($path)
+    return $changed
+  catch $err
+    funlock($path)
+    raise("BATCH", to_string($err))
+  end
+end
+
+fn replace_batch($rows, $batch)
+  $old = filter($rows, fn($p) = $p.pr == $batch.pr)[0] ?? {}
+  $other = filter($rows, fn($p) = $p.pr != $batch.pr)
+  push($other, merge($batch, {last_notified: $old.last_notified}))
+  return sort_by($other, fn($p) = $p.date)
+end
+
+fn set_batch($hub, $batch)
+  return update_pending($hub, fn($rows) = replace_batch($rows, $batch))
+end
+
+fn clear_batch($hub, $pr)
+  return update_pending($hub, fn($rows) = filter($rows, fn($p) = $p.pr != $pr))
+end
+
+fn notice_rows($rows, $pr, $stage, $reason)
+  $notice = {stage: $stage, reason: $reason}
+  return map($rows, fn($p) = if ($pr == nil or $p.pr == $pr) and not deep_eq($p.last_notified, $notice) then
+    merge($p, {last_notified: $notice, reason: "catch-up stopped at " .. $stage})
+  else $p end)
+end
+
+fn latch_notice($hub, $pr, $stage, $reason) = update_pending($hub, fn($rows) = notice_rows($rows, $pr, $stage, $reason))
+
+fn unlatch_notice($hub, $pr, $stage, $reason)
+  $notice = {stage: $stage, reason: $reason}
+  return update_pending($hub, fn($rows) = map($rows, fn($p) = if ($pr == nil or $p.pr == $pr) and deep_eq($p.last_notified, $notice) then
+    merge($p, {last_notified: nil})
+  else $p end))
+end
+
+fn pending_at_timeout($date, $pr, $wait, $now, $deadline, $gold)
+  if ($pr ?? {}).state != "OPEN" or not $wait or $now < $deadline then return nil end
+  return {date: $date, pr: $pr.number, gold: $gold, time: iso($now), reason: "batch open at the nightly wait deadline"}
+end
+
+fn iso($epoch) = date_format($epoch, "%Y-%m-%dT%H:%M:%SZ", {utc: true})
+fn brisbane_date($epoch, $fmt) = date_format($epoch + 10 * 3600, $fmt, {utc: true})
+fn previous_batch_date($epoch) = brisbane_date($epoch - 86400, "%Y-%m-%d")
+fn minutes($epoch) = to_number(brisbane_date($epoch, "%H")) * 60 + to_number(brisbane_date($epoch, "%M"))
+fn quiet($now) = minutes($now) >= 21 * 60 or minutes($now) < 4 * 60
+fn defer_empty($merge_count, $pr) = type($merge_count) == "number" and $merge_count == 0 and $pr != nil
+
+fn last_cut($hub)
+  $f = path_join($hub, "_var/episode/last-cut")
+  return if is_file($f) then trim(read_file($f)) else nil end
+end
+
+fn advance_cut($hub, $until)
+  $last = last_cut($hub)
+  if $last == nil or date_parse($last) < date_parse($until) then
+    atomic_write(path_join($hub, "_var/episode/last-cut"), $until .. "\n")
+  end
+end
+
+fn gh_json($hub, $argv)
+  $r = run_argv(concat(["gh"], $argv), {timeout: 120})
+  if $r.exit_code == 4 then
+    $r = run_argv(concat(["/opt/mix/bin/mix", path_join($hub, "_bin/gh_agent.mix"), "gh"], $argv), {timeout: 120})
+  end
+  if not $r.ok then raise("GH", "gh " .. join($argv, " ") .. ": " .. trim($r.stderr)) end
+  return json_parse($r.stdout)
+end
+
+fn batch_pr($hub, $date)
+  $title = "Nightly batch " .. $date
+  $l = gh_json($hub, ["pr", "list", "-R", "mixviu/mixviu", "--base", "main", "--state", "all", "--limit", "10", "--search", "\"" .. $title .. "\" in:title", "--json", "number,state,mergedAt,title,mergeCommit"])
+  return filter($l, fn($p) = starts_with($p.title, $title .. ":"))[0]
+end
+
+fn pr_view($hub, $pr)
+  return gh_json($hub, ["pr", "view", to_string($pr), "-R", "mixviu/mixviu", "--json", "number,state,mergedAt,mergeCommit,title"])
+end
+
+fn ancestor($repo, $sha, $head)
+  return $sha != nil and $head != nil and ($sha == $head or run_argv(["git", "-C", $repo, "merge-base", "--is-ancestor", $sha, $head], {timeout: 30}).exit_code == 0)
+end
+
+fn green_recorded($path, $sha)
+  if not is_file($path) then return false end
+  for $line in lines(read_file($path))
+    try
+      $r = json_parse($line)
+      if $r.sha == $sha and $r.result == "green" then return true end
+    catch $err
+      eprint("catch-up: skipping unreadable green history row")
+    end
+  end
+  return false
+end
+
+-- gather uses a half-open window. Include the batch's mergedAt second
+-- and advance last-cut to the following second, as the nightly does.
+fn plan($batch, $pr, $last, $now)
+  if $batch == nil or ($pr ?? {}).state != "MERGED" then return {action: "none"} end
+  $sha = $pr.mergeCommit.oid
+  if $pr.number != $batch.pr or not re_match($sha ?? "", "^[0-9a-f]{40}$") then raise("BATCH", "invalid merge commit for batch #" .. to_string($batch.pr)) end
+  $until = iso(date_parse($pr.mergedAt) + 1)
+  $since = $last ?? iso(date_parse($batch.date .. "T00:00:00+10:00"))
+  return {action: if quiet($now) then "nightly" else "catch-up" end, sha: $sha, since: $since, until: $until, episode: date_parse($since) < date_parse($until)}
+end
+
+fn build_stages() = ["gate", "relmix", "verdict", "fetch"]
+
+fn catchup_run($hub, $date, $pr) = path_join($hub, "media/runs/" .. $date .. "-batch-" .. to_string($pr))
+
+fn commands($hub, $batch, $plan)
+  $mix = "/opt/mix/bin/mix"
+  $private = $config.read()
+  $gold = [$mix, path_join($hub, "_bin/gold_ship.mix"), $plan.sha]
+  $run = catchup_run($hub, $batch.date, $batch.pr)
+  return {
+    gold: concat($gold, build_stages(), [$private.staging_host, $private.secondary_host, $private.media_host, "--worker", "any"]),
+    episode: [$mix, path_join(dirname(script_path()), "episode.mix"), "--date", $batch.date, "--since", $plan.since, "--until", $plan.until, "--run", $run, "--tts-host", $private.media_host, "--upload-host", $private.media_host, "--require-batches", to_string($batch.pr)],
+    primary_desk: concat($gold, [$private.primary_host]), run: $run
+  }
+end
+
+fn upload_url($run)
+  $url = load(path_join($run, "youtube-upload.json")).url
+  return if type($url) == "string" and $url != "" then $url else nil end
+end
+
+fn episode_url($run, $pr, $batch_receipt, $episode)
+  if $batch_receipt.episode_url != nil then return $batch_receipt.episode_url end
+  if ($pr ?? {}).state != "MERGED" or $episode.window == nil then return nil end
+  $merged = date_parse($pr.mergedAt)
+  if $merged >= date_parse($episode.window.since) and $merged < date_parse($episode.window.until) then return upload_url($run) end
+  return nil
+end
+
+fn cut_action($episode, $url, $pending_ok = true)
+  if $episode.deferred == true then return "deferred" end
+  if $url != nil then return if $pending_ok then "uploaded" else "coverage-unrecorded" end end
+  if $episode.upload_disabled == true then return "disabled" end
+  return "missing-upload"
+end
+
+fn load_batch($path)
+  $receipt = load($path)
+  $conf = $config.read()
+  for $suffix in ["", "_attempt", "_error", "_finished", "_notified"]
+    $receipt["primary_desk" .. $suffix] = $receipt[$conf.primary_host .. $suffix] ?? $receipt["primary_desk" .. $suffix]
+  end
+  $receipt.media_desk_gold = $receipt[$conf.media_host .. "_gold"] ?? $receipt.media_desk_gold
+  return $receipt
+end
+
+fn save_batch($path, $receipt)
+  $conf = $config.read()
+  for $suffix in ["", "_attempt", "_error", "_finished", "_notified"]
+    $receipt[$conf.primary_host .. $suffix] = $receipt["primary_desk" .. $suffix]
+  end
+  $receipt[$conf.media_host .. "_gold"] = $receipt.media_desk_gold
+  save($path, $receipt)
+end
+
+fn finish_batch($hub, $batch, $done)
+  save_batch(receipt_path($hub, $batch.pr), $done)
+  finish_cursor($hub, $batch, $done)
+end
+
+fn delivered($receipt)
+  return (re_match($receipt.sha ?? "", "^[0-9a-f]{40}$") and
+    type($receipt.episode_url) == "string" and $receipt.episode_url != "" and
+    type($receipt.until) == "string")
+end
+
+fn finish_cursor($hub, $batch, $done)
+  advance_cut($hub, $done.until)
+  clear_batch($hub, $batch.pr)
+end
+
+-- A deferred or failed gold never reaches upload or the restart ask.
+fn deliver($ctx, $prepare_gold, $upload, $complete)
+  if not $prepare_gold($ctx) then return false end
+  $url = $upload($ctx)
+  $complete($ctx, $url)
+  return true
+end
+
+-- A nightly can cover an older pending batch once it actually uploads a
+-- window containing the merge. Keep the gold owed if media desk still ran older.
+fn record_nightly_upload($hub, $repo, $facts, $until, $url, $media_desk_gold)
+  $covered = []
+  for $batch in pending($hub)
+    $p = filter($facts, fn($m) = $m.number == $batch.pr)[0]
+    if $p != nil then
+      $path = receipt_path($hub, $batch.pr)
+      $done = load_batch($path)
+      if not delivered($done) then
+        save_batch($path, merge($done, {date: $batch.date, episode_url: $url, until: $until, media_desk_gold: $media_desk_gold}))
+      end
+      if ancestor($repo, $p.sha, $media_desk_gold) then push($covered, $batch.pr) end
+    end
+  end
+  advance_cut($hub, $until)
+  if len($covered) > 0 then
+    update_pending($hub, fn($rows) = filter($rows, fn($p) = not contains($covered, $p.pr)))
+  end
+end
+
+fn desk_golds($hub, $repo, $batch_sha)
+  $private = $config.read()
+  $latest = {}
+  $latest[$private.media_host] = {time: 0}
+  $latest[$private.primary_host] = {time: 0}
+  for $f in glob(path_join($hub, "_var/gold/*.json"))
+    try
+      $r = load($f)
+      for $desk in [$private.media_host, $private.primary_host]
+        $d = $r[$desk] ?? (if $desk == $private.media_host then $r.media_desk else $r.primary_desk end) ?? {}
+        $incomplete = $desk == $private.media_host and ($d.check_rc == 2 or $d.check == "INCOMPLETE")
+        if ($d.check_ok == true or $incomplete) and $d.rolled_back == nil and $d.reconcile == nil and $d.time != nil then
+          $t = date_parse($d.time)
+          if $t > $latest[$desk].time then $latest[$desk] = {time: $t, sha: replace(basename($f), ".json", ""), incomplete: $incomplete} end
+        end
+      end
+    catch $err
+      eprint("daily report: unreadable gold receipt " .. $f .. ": " .. to_string($err))
+    end
+  end
+  for $desk in [$private.media_host, $private.primary_host]
+    $sha = $latest[$desk].sha
+    $latest[$desk].contains_batch = ancestor($repo, $batch_sha, $sha)
+    if $sha != nil then $latest[$desk].sha = substr($sha, 0, 9) end
+  end
+  return {media_desk: $latest[$private.media_host], primary_desk: $latest[$private.primary_host]}
+end
+
+fn report_line($date, $pr, $d7, $d4, $url, $reason, $state_error = false)
+  $merged = ($pr ?? {}).state == "MERGED"
+  $lead = "Batch " .. $date .. (if $pr != nil then " #" .. to_string($pr.number) else "" end)
+  $line = $lead .. " " .. (if $merged then "merged at " .. brisbane_date(date_parse($pr.mergedAt), "%H:%M") elif ($pr ?? {}).state == "UNKNOWN" then "merge status unavailable" else "has not merged" end)
+  $line = $line .. " · media_desk gold " .. ($d7.sha ?? "unknown") .. (if $d7.incomplete then " (INCOMPLETE)" else "" end) .. " · primary_desk gold " .. ($d4.sha ?? "unknown") .. " · episode " .. ($url ?? "missing")
+  if $state_error or not $merged or not $d7.contains_batch or not $d4.contains_batch or $url == nil then
+    return "**" .. $line .. " · " .. $reason .. "**"
+  end
+  return $line
+end

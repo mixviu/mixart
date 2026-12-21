@@ -1,0 +1,50 @@
+-- Demo: a torn take (mixviu #191, gold 31cce6f9). Record this terminal's
+-- window, make a damaged copy (last 300 bytes of the record file cut, the
+-- completion receipt removed), then show that `mixd vfl verify` refuses it
+-- and names the tear, while `export` returns only the frames before it.
+-- Scratch files under /var/tmp inside the desk, removed in cleanup.
+{
+  id: "vfl-torn",
+  title: "A torn take: verify names the tear, export keeps the good frames",
+  covers: ["libraries/media/vfl", "engines/mixd", "apps/term"],
+  apps: ["term"],
+  target: {app_id: "mixviu.term"},
+  max_seconds: 150,
+  setup: [["term", "term.tab.new", {title: "torn"}]],
+  steps: [
+    {id: "intro", say: "A recorder has to cope with the worst case: a take cut off part-way, by a crash or a full disk. Here's what the new reader does with one.",
+      do: [], hold: 0.6},
+    {id: "record", say: "Record this terminal for a couple of seconds, the same way as before, and remember the window's size.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.windows.list\" body={}\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$w = filter($reply.windows, fn($x) = $x.app_id == \"mixviu.term\")[0]\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$p = \"/var/tmp/torn-\" .. to_string(round(time())) .. \".vfl\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$b = json_encode({request_id: basename($p), target: {window: {id: $w.id, generation: $w.generation}}, path: $p, max_seconds: 60})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.start\" body=$b\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$s = $reply.session; $W = $reply.width; $H = $reply.height\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode(map(range(1, 12), fn($n) = $n * 11)))\n"}]], hold: 1.5},
+    {id: "stop", say: "Stop it. This take is whole.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "send \"comp\" \"comp.record.stop\" body=json_encode({session: $s})\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({frames: $reply.frames, width: $W, height: $H}))\n"}]], hold: 1.2},
+    {id: "damage", say: "Now make a damaged copy. Cut the last three hundred bytes off its record file, and take away its completion receipt, the way a crash would leave it.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$q = $p .. \"-torn.vfl\"; run_argv([\"cp\", \"-r\", $p, $q])\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$c = $q .. \"/chunk-000000.bin\"; $n = stat($c).size\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"truncate\", \"-s\", to_string($n - 300), $c]); run_argv([\"rm\", $q .. \"/complete.json\"])\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(json_encode({record_file: $n, now: stat($c).size}))\n"}]], hold: 1.2},
+    {id: "verify", say: "Verify refuses it, and says exactly where: the record file, and the byte offset where the tear begins. It still counts the good frames before it.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$mixd = \"/opt/mix/bin/mixd\"\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$v = json_parse(run_argv([$mixd, \"vfl\", \"verify\", $q]).stdout); print(json_encode({ok: $v.ok, complete: $v.complete, good_frames: $v.frames}))\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "print(re_replace($v.errors[0], \"^.*/\", \"\"))\n"}]], hold: 2.0},
+    {id: "export", say: "Export still hands back every good frame before the tear, then stops with an error, rather than inventing the rest. Divide the bytes by one frame's size to count them.",
+      do: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "clear\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$o = $q .. \".bgra\"; $f = $W * $H * 4\n"}],
+           ["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "$e = run_argv([$mixd, \"vfl\", \"export\", $q, \"--format\", \"bgra\"], {stdout: {file: $o}}); print(json_encode({rc: $e.exit_code, frames: stat($o).size / $f})); print(split($e.stderr, \"\\n\")[0])\n"}]], hold: 2.5},
+    {id: "outro", say: "A complete take stays strict. A torn one gives back what it can, and is never passed off as whole.",
+      do: [], hold: 1.0}
+  ],
+  cleanup: [["term", "term.type", {tab: {pick: {app: "term", cmd: "term.tabs", re: "id=(\\d+) active=true"}}, text: "run_argv([\"rm\", \"-rf\", \"--\", $p, $q, $o])\n"}],
+            ["term", "term.execute", {id: "tab.close"}]]
+}

@@ -20,6 +20,7 @@ scripts. Rendering it from the source takes about 35 minutes on one desk.
 
 ```text
 source/screenplay.md     the Ep. 1 screenplay
+source/song-opt-in.md    "Opt-In (Hi! Hi!)": song lyrics that follow the Ep. 1 plot
 source/storyboard.html   the storyboard: 11 scenes, 74 panels, each an SVG drawing
                          with shot, camera, dialogue and sound notes (open it in a browser)
 ep1/parse.mix            storyboard -> panels.json (the shot list as data)

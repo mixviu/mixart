@@ -29,7 +29,7 @@ The card template and its making: [spike 004](../004-changelog-card/ai.txt)
 - `timeline-excerpt.json`: the `av render` timeline of the published
   excerpt. Its sources (captured VFL slides, narration WAVs, card frames)
   are not published; it shows what the splice produces.
-- `poster.avif` and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/005-changelog-topics.webm): a frame and the published 70 s excerpt.
+- the poster (https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/005-changelog-topics-poster.avif) and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/005-changelog-topics.webm): a frame and the published 70 s excerpt.
 - From spike 004, needed: `card.ectemplate` (download it next to
   `splice.mix`, or pass `--template`).
 

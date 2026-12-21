@@ -28,7 +28,7 @@ Shared reference (method, Mix rules, asset types, pitfalls): [the Lemnos ai.txt]
 - `shot.mix`: the shot (108 steps); `preview` builds it and saves a contact
   sheet, `render` also renders AV1 + Opus WebM.
 - `mcp_drive.mix`: the MCP stdio client (shared by all spikes).
-- `poster.avif` and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/003-first-strike.webm): a frame and the published render.
+- the poster (https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/003-first-strike-poster.avif) and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/003-first-strike.webm): a frame and the published render.
 
 ## Recreate it
 

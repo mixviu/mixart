@@ -44,7 +44,7 @@ Shared reference (method, Mix rules, asset types, pitfalls): [the Lemnos ai.txt]
 - `values-779.json`, `values-770.json`, `values-408.json`: the data the
   three cards were made from.
 - `mcp_drive.mix`: the MCP stdio client (shared by all spikes).
-- `poster.avif` and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/004-changelog-card.webm): a frame and the published video.
+- the poster (https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/004-changelog-card-poster.avif) and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/004-changelog-card.webm): a frame and the published video.
 
 ## Recreate it
 

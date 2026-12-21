@@ -47,8 +47,8 @@
           "The values for the build topic card."
         ],
         [
-          "poster.avif",
-          "The first topic card, in the episode."
+          "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/005-changelog-topics-poster.avif",
+          "The first topic card, in the episode. Rendered by this spike's scripts; published as a release asset, not kept in git."
         ]
       ],
       "howto": [
@@ -102,7 +102,7 @@
         "Seven cards with the same mascot motion is too much of one thing; a shorter card, or a different move per topic, is the design work left.",
         "Cutting the card before its fade and letting the episode's own crossfade do the transition fitted every slot from 4.2 to 7.8 s with one rule."
       ],
-      "poster": "poster.avif",
+      "poster": "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/005-changelog-topics-poster.avif",
       "question": "Can spike 004's card replace the static topic slides of a real MixViu changelog episode, leaving narration, music, crossfades, chapters and loudness untouched?",
       "specs": [
         [
@@ -164,8 +164,8 @@
           "Synthesises `sting.wav`: spike 003's anvil clang, once, at 0.9 s."
         ],
         [
-          "sting.opus",
-          "The sting: 48 kHz, 16-bit, mono, 6 s. Published as Opus; the script writes the WAV it renders with."
+          "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/004-changelog-card-sting.opus",
+          "The sting: 48 kHz, 16-bit, mono, 6 s. Published as Opus; the script writes the WAV it renders with. Rendered by this spike's scripts; published as a release asset, not kept in git."
         ],
         [
           "values-779.json",
@@ -184,8 +184,8 @@
           "The MCP stdio client, in Mix: starts `effectcraft-cli --gpu mcp`, sends each step after the last reply and logs everything to a JSONL transcript. Shared by every spike."
         ],
         [
-          "poster.avif",
-          "A frame from card 1."
+          "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/004-changelog-card-poster.avif",
+          "A frame from card 1. Rendered by this spike's scripts; published as a release asset, not kept in git."
         ]
       ],
       "howto": [
@@ -253,7 +253,7 @@
         "PR titles are trimmed and wrapped in Mix, so the layout never depends on how long a title is.",
         "`card.mix` falls back to stills at qp 160 on an av without frames segments, so it still works on an older install."
       ],
-      "poster": "poster.avif",
+      "poster": "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/004-changelog-card-poster.avif",
       "question": "Can a Mix script turn a pull request into a finished 4K title card with no hand editing, and can MixViu's own av encoder replace EffectCraft's?",
       "specs": [
         [
@@ -302,8 +302,8 @@
           "The strike times and loudness, read by both scripts."
         ],
         [
-          "forge.opus",
-          "The synthesised sound: 48 kHz, 16-bit, mono, 8 s. Published as Opus; the script writes the WAV it renders with."
+          "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/003-first-strike-forge.opus",
+          "The synthesised sound: 48 kHz, 16-bit, mono, 8 s. Published as Opus; the script writes the WAV it renders with. Rendered by this spike's scripts; published as a release asset, not kept in git."
         ],
         [
           "shot.mix",
@@ -314,8 +314,8 @@
           "The MCP stdio client, in Mix: starts `effectcraft-cli --gpu mcp`, sends each step after the last reply and logs everything to a JSONL transcript. Shared by every spike."
         ],
         [
-          "poster.avif",
-          "A frame from the render."
+          "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/003-first-strike-poster.avif",
+          "A frame from the render. Rendered by this spike's scripts; published as a release asset, not kept in git."
         ]
       ],
       "howto": [
@@ -370,7 +370,7 @@
         "The sound file is deterministic: run `sound.mix` again and you get the same bytes.",
         "Sync is exact because the picture reads the same strike times as the sound, not because anything was lined up by eye."
       ],
-      "poster": "poster.avif",
+      "poster": "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/003-first-strike-poster.avif",
       "question": "Can a shot carry its own sound into an AV1 + Opus WebM, and can the sound drive the picture?",
       "specs": [
         [
@@ -423,8 +423,8 @@
           "The MixViu mascot, the brand source file. The script embeds its ring path."
         ],
         [
-          "poster.avif",
-          "A frame from the render."
+          "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/002-forge-wakes-poster.avif",
+          "A frame from the render. Rendered by this spike's scripts; published as a release asset, not kept in git."
         ]
       ],
       "howto": [
@@ -476,7 +476,7 @@
         "The fire is a flat glowing panel, not animated flame. Good enough behind a soft focus, not up close.",
         "The render is slow next to the first, withdrawn test (23 min against 3). Which layer costs most (fog, glow, particles or depth of field) is not measured yet: the next spike should time them one by one."
       ],
-      "poster": "poster.avif",
+      "poster": "https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/002-forge-wakes-poster.avif",
       "question": "Can EffectCraft, driven by a Mix script, make a shot that looks like a film and not a tech demo?",
       "specs": [
         [

@@ -87,6 +87,17 @@ publishes: **AVIF** for images, **Opus** for audio, and **AV1 with Opus in
 WebM** for video. MixViu's own `av` makes them all (`av convert`, `av audio`,
 `av render`). Big files are release assets, not git files.
 
+## Source only
+
+Git keeps only what cannot be made again from what is already here: the Mix
+scripts, the hand-written text (screenplays, briefs, notes), and originals an
+image or voice model made, which it would never make the same way twice (The
+Worm's painted plates). Everything a script renders from those (films,
+posters, stills, SVGs written by a script, frames, synthesised sound) is
+git-ignored, never committed, and published as a release asset when it is worth
+keeping. The root `.gitignore` sets this for every piece; a piece that needs an
+exception says why in its own `.gitignore`.
+
 More kinds of art (sounds, icons, scenes) get their own folders as they arrive.
 Working files (PNG renders, WAV takes) may be used while making a piece; what
 is published is converted first.

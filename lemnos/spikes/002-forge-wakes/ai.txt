@@ -24,7 +24,7 @@ Shared reference (method, Mix rules, asset types, pitfalls): [the Lemnos ai.txt]
 - `mcp_drive.mix`: the MCP stdio client (shared by all spikes).
 - `alien-cyclops.svg`: the MixViu mascot, the brand source file. The script
   embeds its ring path; this file is here so you can see where it came from.
-- `poster.avif` and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/002-forge-wakes.webm): a frame and the published render.
+- the poster (https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/002-forge-wakes-poster.avif) and the video (AV1/Opus WebM, https://github.com/mixviu/mixart/releases/download/lemnos-spikes-2026-12-17/002-forge-wakes.webm): a frame and the published render.
 
 ## Recreate it
 

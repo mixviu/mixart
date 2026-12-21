@@ -1,0 +1,22 @@
+# Source only (Mark, 2026-12-22): git keeps what cannot be made again, the
+# scripts, hand-written text and model-made originals. Whatever a script renders
+# stays out of git and is published as a release asset instead. See README.md.
+*.webm
+*.mp4
+*.opus
+*.wav
+*.png
+*.avif
+*.ecproj
+frames/
+tts/
+tts-cache/
+audio/
+run*/
+work/
+# Rendered SVGs (scripts write these); hand-drawn SVGs are added with -f.
+wallpapers/*/*.svg
+wallpapers/*/blink/
+# The Worm's painted plates are source: an image model never paints the same
+# picture twice.
+!the-worm/ep1/plates/*.avif

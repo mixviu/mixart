@@ -13,9 +13,9 @@ checked by its `SHA256SUMS`.
 ## Files
 
 ```text
+(git keeps the scripts only: the SVGs, AVIF and WebM are rendered from them)
 welcome-ailien.mix   draws the picture as SVG: background, starfield, Ailien,
                      the lettering, and the 11 blink frames
-welcome-ailien.svg   the still, as that script writes it
 render.mix           desk side: SVG -> AVIF and WebM with MixViu's av
 ```
 

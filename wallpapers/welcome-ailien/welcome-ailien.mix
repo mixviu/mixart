@@ -1,0 +1,208 @@
+#!/opt/mix/bin/mix
+-- version: 0.1.0
+-- Welcome to MixViu: a 4K wallpaper of Ailien, drawn as SVG by this script.
+-- CC0 1.0, mixviu/mixart. No font and no <text>: every letter is a stroke
+-- path from the small monoline alphabet below, made for this piece.
+--
+--   mix welcome-ailien.mix OUT_DIR
+--
+-- Writes into OUT_DIR:
+--   welcome-ailien.svg       the still (3840x2160)
+--   blink/NNN.svg            the frames of the one blink that differ from the
+--                            still, named by their 30 fps frame number
+--   blink.json               {fps, frames, closed_frame, scale_y per frame}
+-- render.mix turns those into the AVIF and the 30 s AV1 WebM with MixViu's av.
+--
+-- The blink copies the mixviu.ai logo exactly: @keyframes blink
+-- {0%,94%,100% scaleY(1); 96% scaleY(.08)} on a 6 s cycle with the default
+-- `ease` timing, transform-origin at the eye's centre. So 0.12 s closing and
+-- 0.24 s opening; here the eye is fully closed at 15.000 s (frame 450).
+
+$a = args()
+if len($a) != 1 then raise("USAGE", "mix welcome-ailien.mix OUT_DIR") end
+$out = $a[0]
+mkdir(path_join($out, "blink"), {parents: true})
+
+$W = 3840
+$H = 2160
+$SEED = 20261222
+$FPS = 30
+$DURATION = 30
+
+-- Palette: mixviu.ai's dark theme.
+$BG_TOP = "#080b11"
+$BG_BOTTOM = "#0d121a"
+$TEXT = "#e8edf3"
+$SOFT = "#b8c2cf"
+$EYE = "#ff3b3b"
+$PUPIL = "#1a0505"
+$STAR = "#dfe6ff"
+
+fn n($x) = to_string(round($x, 2))
+
+-- Ailien, as in the site's inline logo (viewBox -12 -12 344 344, eye at 160,160).
+$LOGO_SCALE = 3.2
+$LOGO_X = 1920
+$LOGO_Y = 820
+
+-- ---------------------------------------------------------------------------
+-- The alphabet. Centre-line strokes in font units, y down, baseline 0,
+-- x-height 460, cap height 660, descender 200. w is the glyph's own width
+-- (its leftmost stroke at x 0); the stroke width is set per line of text.
+$O = "M460,-230 A230,230 0 1 0 0,-230 A230,230 0 1 0 460,-230"
+$GLYPHS = {
+  "a": {w: 460, d: $O .. " M460,-460 L460,0"},
+  "b": {w: 460, d: $O .. " M0,-700 L0,0"},
+  "c": {w: 406, d: "M406.2,-377.8 A230,230 0 1 0 406.2,-82.2"},
+  "d": {w: 460, d: $O .. " M460,-700 L460,0"},
+  "e": {w: 460, d: "M0,-230 L460,-230 A230,230 0 1 0 406.2,-82.2"},
+  "g": {w: 460, d: $O .. " M460,-460 L460,20 C460,170 360,230 230,230 C140,230 75,200 40,160"},
+  "h": {w: 400, d: "M0,-700 L0,0 M0,-250 C0,-390 90,-460 200,-460 C320,-460 400,-390 400,-250 L400,0"},
+  "i": {w: 0, d: "M0,-460 L0,0 M0,-640 L0,-639.5"},
+  "k": {w: 370, d: "M0,-700 L0,0 M360,-460 L0,-170 M120,-266 L370,0"},
+  "l": {w: 0, d: "M0,-700 L0,0"},
+  "m": {w: 640, d: "M0,-460 L0,0 M0,-260 C0,-400 60,-460 160,-460 C260,-460 320,-400 320,-260 L320,0 M320,-260 C320,-400 380,-460 480,-460 C580,-460 640,-400 640,-260 L640,0"},
+  "n": {w: 400, d: "M0,-460 L0,0 M0,-250 C0,-390 90,-460 200,-460 C320,-460 400,-390 400,-250 L400,0"},
+  "o": {w: 460, d: $O},
+  "p": {w: 460, d: $O .. " M0,-460 L0,200"},
+  "r": {w: 250, d: "M0,-460 L0,0 M0,-250 C0,-390 90,-460 250,-460"},
+  "s": {w: 380, d: "M360,-395 C320,-440 270,-460 195,-460 C95,-460 25,-415 25,-345 C25,-275 85,-250 195,-235 C310,-220 380,-190 380,-118 C380,-45 305,0 195,0 C105,0 40,-25 0,-70"},
+  "t": {w: 250, d: "M110,-640 L110,-110 C110,-35 150,0 250,0 M0,-460 L250,-460"},
+  "u": {w: 400, d: "M0,-460 L0,-210 C0,-70 80,0 200,0 C310,0 400,-70 400,-210 M400,-460 L400,0"},
+  "w": {w: 620, d: "M0,-460 L155,0 L310,-460 L465,0 L620,-460"},
+  "x": {w: 400, d: "M0,-460 L400,0 M400,-460 L0,0"},
+  "y": {w: 420, d: "M0,-460 L210,-10 M420,-460 L130,200"},
+  "A": {w: 580, d: "M0,0 L290,-660 L580,0 M106,-240 L474,-240"},
+  "I": {w: 220, d: "M110,-660 L110,0 M0,-660 L220,-660 M0,0 L220,0"},
+  "M": {w: 660, d: "M0,0 L0,-660 L330,-150 L660,-660 L660,0"},
+  "O": {w: 660, d: "M660,-330 A330,330 0 1 0 0,-330 A330,330 0 1 0 660,-330"},
+  "V": {w: 560, d: "M0,-660 L280,0 L560,-660"},
+  "W": {w: 760, d: "M0,-660 L190,0 L380,-660 L570,0 L760,-660"},
+  ",": {w: 40, d: "M40,-20 L0,110"},
+  ".": {w: 0, d: "M0,0 L0,0.5"}
+}
+-- Optical kerning in font units, added to the gap after the first letter.
+$KERN = {"We": -90, "Vi": -50, "xV": -40, "re": 30, "ry": -30, "AI": 20}
+
+-- A line of text as one stroked group, centred on cx with its baseline at y.
+fn lettering($s, $cx, $y, $size, $stroke, $gap, $space, $colour)
+  $chars = split_chars($s)
+  $parts = []
+  $x = 0
+  $i = 0
+  for $ch in $chars
+    if $ch == " " then
+      $x = $x + $space
+    else
+      $g = $GLYPHS[$ch]
+      if $g == nil then raise("GLYPH", "no glyph for " .. $ch) end
+      push($parts, "<path transform=\"translate(" .. n($x) .. " 0)\" d=\"" .. $g.d .. "\"/>")
+      $x = $x + $g.w
+      $next = if $i + 1 < len($chars) then $chars[$i + 1] else nil end
+      if $next != nil and $next != " " then $x = $x + $gap + ($KERN[$ch .. $next] ?? 0) end
+    end
+    $i = $i + 1
+  end
+  $left = $cx - $x * $size / 2
+  return "<g transform=\"translate(" .. n($left) .. " " .. n($y) .. ") scale(" .. to_string($size) .. ")\" fill=\"none\" stroke=\"" .. $colour .. "\" stroke-width=\"" .. to_string($stroke) .. "\" stroke-linecap=\"round\" stroke-linejoin=\"round\">" .. join($parts, "") .. "</g>"
+end
+
+fn split_chars($s)
+  $l = []
+  for $k in range(0, len($s) - 1)
+    push($l, substr($s, $k, 1))
+  end
+  return $l
+end
+
+-- ---------------------------------------------------------------------------
+-- A quiet seeded starfield, kept clear of Ailien and the lettering.
+fn stars()
+  $state = $SEED
+  $l = []
+  $tries = 0
+  while len($l) < 150 and $tries < 5000
+    $tries = $tries + 1
+    $state = ($state * 1103515245 + 12345) % 2147483648
+    $x = $state / 2147483648 * $W
+    $state = ($state * 1103515245 + 12345) % 2147483648
+    $y = $state / 2147483648 * $H
+    $state = ($state * 1103515245 + 12345) % 2147483648
+    $r = 0.8 + $state / 2147483648 * 1.8
+    $state = ($state * 1103515245 + 12345) % 2147483648
+    $op = 0.10 + $state / 2147483648 * 0.40
+    $dx = $x - $LOGO_X
+    $dy = $y - $LOGO_Y
+    $near_logo = sqrt($dx * $dx + $dy * $dy) < 820
+    $near_text = $y > 1380 and $y < 1940 and $x > 700 and $x < 3140
+    if not $near_logo and not $near_text then
+      push($l, "<circle cx=\"" .. n($x) .. "\" cy=\"" .. n($y) .. "\" r=\"" .. n($r) .. "\" fill=\"" .. $STAR .. "\" fill-opacity=\"" .. n($op) .. "\"/>")
+    end
+  end
+  return join($l, "\n")
+end
+
+-- The site's logo, the eye group scaled vertically about the eye's centre.
+fn ailien($scale_y)
+  $eye = "<circle cx=\"160\" cy=\"160\" r=\"50\" fill=\"" .. $EYE .. "\"/><circle cx=\"160\" cy=\"160\" r=\"50\" fill=\"#ffffff\" fill-opacity=\"0.08\"/><circle cx=\"160\" cy=\"160\" r=\"17\" fill=\"" .. $PUPIL .. "\"/>"
+  $eye_group = if $scale_y == 1 then "<g>" .. $eye .. "</g>" else "<g transform=\"translate(160 160) scale(1 " .. to_string(round($scale_y, 5)) .. ") translate(-160 -160)\">" .. $eye .. "</g>" end
+  return "<g transform=\"translate(" .. n($LOGO_X - 160 * $LOGO_SCALE) .. " " .. n($LOGO_Y - 160 * $LOGO_SCALE) .. ") scale(" .. to_string($LOGO_SCALE) .. ")\"><path d=\"M224 286.76A142 142 0 1 0 96 286.76\" fill=\"none\" stroke=\"" .. $TEXT .. "\" stroke-width=\"56\" stroke-linecap=\"round\"/>" .. $eye_group .. "</g>"
+end
+
+$TITLE = "Welcome to MixViu"
+$SUBTITLE = "One desk, shared by people and AI agents."
+$BACKDROP = join([
+  "<defs>",
+  "<linearGradient id=\"sky\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"" .. $BG_TOP .. "\"/><stop offset=\"1\" stop-color=\"" .. $BG_BOTTOM .. "\"/></linearGradient>",
+  "<radialGradient id=\"glow\" cx=\"" .. to_string($LOGO_X) .. "\" cy=\"" .. to_string($LOGO_Y) .. "\" r=\"900\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"" .. $EYE .. "\" stop-opacity=\"0.16\"/><stop offset=\"0.45\" stop-color=\"" .. $EYE .. "\" stop-opacity=\"0.05\"/><stop offset=\"1\" stop-color=\"" .. $EYE .. "\" stop-opacity=\"0\"/></radialGradient>",
+  "</defs>",
+  "<rect width=\"" .. to_string($W) .. "\" height=\"" .. to_string($H) .. "\" fill=\"url(#sky)\"/>",
+  stars(),
+  "<circle cx=\"" .. to_string($LOGO_X) .. "\" cy=\"" .. to_string($LOGO_Y) .. "\" r=\"900\" fill=\"url(#glow)\"/>"
+], "\n")
+$WORDS = lettering($TITLE, 1920, 1615, 0.235, 64, 140, 340, $TEXT) .. "\n" .. lettering($SUBTITLE, 1920, 1800, 0.085, 84, 170, 440, $SOFT)
+
+fn picture($scale_y)
+  return join([
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " .. to_string($W) .. " " .. to_string($H) .. "\" width=\"" .. to_string($W) .. "\" height=\"" .. to_string($H) .. "\">",
+    "<title>Welcome to MixViu</title>",
+    "<desc>Ailien, the MixViu mascot. " .. $TITLE .. " / " .. $SUBTITLE .. " CC0 1.0, mixviu/mixart. Seed " .. to_string($SEED) .. ".</desc>",
+    $BACKDROP,
+    ailien($scale_y),
+    $WORDS,
+    "</svg>", ""], "\n")
+end
+
+-- CSS `ease`: cubic-bezier(.25,.1,.25,1), solved for x by bisection.
+fn bez($p1, $p2, $u) = 3 * $p1 * $u * (1 - $u) * (1 - $u) + 3 * $p2 * $u * $u * (1 - $u) + $u * $u * $u
+fn ease($p)
+  $lo = 0.0
+  $hi = 1.0
+  for $k in range(1, 60)
+    $mid = ($lo + $hi) / 2
+    if bez(0.25, 0.25, $mid) < $p then $lo = $mid else $hi = $mid end
+  end
+  return bez(0.1, 1.0, ($lo + $hi) / 2)
+end
+$CLOSED_AT = 15.0
+$CLOSE_S = 0.12
+$OPEN_S = 0.24
+fn scale_y($t)
+  $r = $t - ($CLOSED_AT - $CLOSE_S)
+  if $r <= 0 or $r >= $CLOSE_S + $OPEN_S then return 1 end
+  if $r < $CLOSE_S then return 1 - 0.92 * ease($r / $CLOSE_S) end
+  return 0.08 + 0.92 * ease(($r - $CLOSE_S) / $OPEN_S)
+end
+
+write_file(path_join($out, "welcome-ailien.svg"), picture(1))
+$frames = []
+for $k in range(0, $FPS * $DURATION - 1)
+  $sy = scale_y($k / $FPS)
+  if $sy != 1 then
+    $name = fmt("%03d", $k)
+    write_file(path_join(path_join($out, "blink"), $name .. ".svg"), picture($sy))
+    push($frames, {frame: $k, t: round($k / $FPS, 4), scale_y: round($sy, 5)})
+  end
+end
+write_file(path_join($out, "blink.json"), json_encode({fps: $FPS, duration_s: $DURATION, closed_frame: round($CLOSED_AT * $FPS), frames: $frames}, true))
+print("wrote " .. path_join($out, "welcome-ailien.svg") .. " and " .. to_string(len($frames)) .. " blink frames")

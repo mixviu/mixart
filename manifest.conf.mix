@@ -1,0 +1,29 @@
+-- manifest.conf.mix: every file mixart publishes (release assets), with its
+-- size, sha256 and how it was made. Strict data: read it with load_data().
+-- Entries start with the welcome-ailien alpha (2026-12-22); earlier releases
+-- are listed here as they are next republished.
+mixart_manifest: {
+  schema_version: 1,
+  files: [
+    {
+      path: "wallpapers/welcome-ailien/welcome-ailien.avif",
+      release: "welcome-ailien-alpha-2026-12-22",
+      stage: "alpha",
+      bytes: 119656,
+      sha256: "b659b825e45391db09117e45f2448dbe853ac6b0acc252c6470c2e14c42f9fe7",
+      kind: "wallpaper still, 3840x2160 AVIF",
+      made_by: "mix wallpapers/welcome-ailien/welcome-ailien.mix OUT; mix wallpapers/welcome-ailien/render.mix OUT --cpu 4 (av from mixviu 7c1a6a83, convert --quality 90)",
+      licence: "CC0-1.0"
+    },
+    {
+      path: "wallpapers/welcome-ailien/welcome-ailien.webm",
+      release: "welcome-ailien-alpha-2026-12-22",
+      stage: "alpha",
+      bytes: 422607,
+      sha256: "8c94f77150e7a9879f0705c76bedbfbaf3d69f170e04f29fe99f60d08b94d311",
+      kind: "wallpaper video, 30 s 3840x2160 30 fps AV1 WebM, no audio, one blink at 15 s",
+      made_by: "mix wallpapers/welcome-ailien/welcome-ailien.mix OUT; mix wallpapers/welcome-ailien/render.mix OUT --cpu 4 (av from mixviu 7c1a6a83, one frames segment, qp 80, speed 6, one chunk, one keyframe)",
+      licence: "CC0-1.0"
+    }
+  ]
+}

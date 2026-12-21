@@ -121,6 +121,25 @@ plates for the people shots (a scene 3 pilot exists), transitions between
 scenes, a composed score, per-line voice direction (SSML pauses and
 emphasis), and Ep. 2.
 
+## Rethink it: a new cut
+
+https://mixviu.ai/the-worm/ is the film's log, newest cut first. If you are
+asked to rethink or redo the film:
+
+- Start from source/screenplay and source/storyboard.html, not from a
+  rendered film. Keep the storyboard format (one panel per shot: SVG,
+  shot, camera, dialogue, sound), so build.mix and shoot.mix render your
+  cut unchanged.
+- Paintings go in a plates folder as <panel-id>.avif with every prompt
+  in a PROMPTS.md beside them. Use one painting per shot, never one per
+  frame: generated frames flicker.
+- A video generator may animate shots, seeded from the plates and the
+  panel notes, only if its terms leave the output with us and put no
+  limit on reuse. Record the tool, model and prompt of every clip.
+- Release a new cut as a mixart release (film, poster, SHA256SUMS) with
+  its source committed, and credit every person, model and voice
+  involved. Everything stays CC0.
+
 ## Credits
 
 Story, screenplay and storyboard: Mark Constable and Rodrigo. Pipeline and

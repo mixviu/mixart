@@ -22,16 +22,25 @@ function strip_tags($s)
   return trim(re_replace($t, "\\s+", " "))
 end
 
--- film art: {svg, layers: [{name, svg}], guides}
+-- film art: {svg, layers: [{name, svg}], overlay, guides}
+-- data-guide="1": storyboard-only marks, left out of the film.
+-- data-layer="NAME": a part moved by ep1/rigs.conf.mix, split into its own layer.
+-- data-overlay="1": stays in the drawing, and is also drawn over a painted plate
+-- (labels, tints): `overlay` is those elements as one SVG, or nil.
 function film($svg)
   $head = re_find($svg, "<svg[^>]*>")[0].match
   $base = $svg
   $order = []
   $parts = {}
   $guides = 0
+  $over = ""
   for $e in re_find($svg, "<text\\b[^>]*>[\\s\\S]*?</text>|<[a-z]+\\b[^>]*/>")
     $el = $e.match
-    if contains($el, " data-guide=\"1\"") then
+    if contains($el, " data-overlay=\"1\"") then
+      $clean = replace($el, " data-overlay=\"1\"", "")
+      $base = replace($base, $el, $clean)
+      $over = $over .. $clean
+    elif contains($el, " data-guide=\"1\"") then
       $base = replace($base, $el, "")
       $guides = $guides + 1
     else
@@ -51,7 +60,7 @@ function film($svg)
   for $n in $order
     push($layers, {name: $n, svg: $head .. $parts[$n] .. "</svg>"})
   end
-  return {svg: $base, layers: $layers, guides: $guides}
+  return {svg: $base, layers: $layers, overlay: if $over == "" then nil else $head .. $over .. "</svg>" end, guides: $guides}
 end
 
 function tc_secs($s)
@@ -107,7 +116,7 @@ for $m in $found
   $guides_total = $guides_total + $art.guides
   push($panels, {id: $m.groups[0], scene: $scene, tc: tc_secs($tc), dur: to_number($dm[0].groups[0]),
     shot: $shot, camera: trim(re_replace($cam, "·\\s*[0-9.]+s\\s*$", "")), tone: $tone,
-    dialogue: $dlg, sfx: $sfx, action: $action, svg: $art.svg, layers: $art.layers})
+    dialogue: $dlg, sfx: $sfx, action: $action, svg: $art.svg, layers: $art.layers, overlay: $art.overlay})
 end
 
 -- Check the timecodes agree with the running sum of durations.

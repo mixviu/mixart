@@ -1,0 +1,8 @@
+-- plates.conf.mix: panels that reuse another panel's plate, with EffectCraft
+-- effects applied to it (read by build.mix --plates). A plated panel's
+-- data-overlay elements in the storyboard are drawn over the plate.
+{
+  -- 7.7: the flashback to the morning's first frame, frozen, desaturated and
+  -- cold-tinted, with the ad-audit labels on it.
+  "7.7": {from: "1.1", fx: ["Tint"]}
+}

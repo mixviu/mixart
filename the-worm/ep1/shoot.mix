@@ -208,6 +208,9 @@ fn panel_steps($p)
     push($s, {command: "layer.addItem", params: {item: $file}})
     push($s, {command: "layer.rename", params: {layer: $file, name: "Art"}})
     $base = 100 * max($W / $p.plate.w, $H / $p.plate.h)
+    for $fx in $p.fx ?? []
+      push($s, {command: "effect.apply", params: {effect: $fx, layers: ["Art"]}})
+    end
   else
     push($s, {command: "edit.pasteSvg", params: {svg: $p.svg, name: "Art", comp: $p.id}})
     $s = concat($s, layer_steps($p))
@@ -221,6 +224,20 @@ fn panel_steps($p)
     push($names, $n)
   end
   if len($names) > 0 then push($s, {command: "layer.setParent", params: {layers: $names, parent: "Art", compensate: false}}) end
+  -- overlay: drawn elements over a plate, fixed to the frame (labels, tints)
+  if $p.plate != nil and $p.overlay != nil then
+    push($s, {command: "edit.pasteSvg", params: {svg: $p.overlay, name: "Overlay", comp: $p.id}})
+    push($s, {command: "prop.set", params: {layer: "Overlay", path: "transform/scale", value: [$ART, $ART, 100]}})
+    push($s, {command: "prop.set", params: {layer: "Overlay", path: "transform/position", value: [$W / 2, $H / 2, 0]}})
+    $on = []
+    for $t in svg_texts($p.overlay)
+      $k = $k + 1
+      $n = "svgtext-" .. to_string($k)
+      push($s, {command: "layer.newText", params: {text: $t.text, name: $n, position: $t.position, size: $t.size, fill: $t.fill, font: $t.font, style: $t.style, justify: $t.justify, tracking: $t.tracking}})
+      push($on, $n)
+    end
+    if len($on) > 0 then push($s, {command: "layer.setParent", params: {layers: $on, parent: "Overlay", compensate: false}}) end
+  end
   -- camera
   $n_keys = max(2, ceil($p.dur * 6) + 1)
   $moving = false

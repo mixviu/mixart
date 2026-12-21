@@ -7,7 +7,9 @@
 -- renders 1920x1080 and third 1280x720 instead of 3840x2160; --review adds the slate and scene slugs.
 -- --plates DIR: a painted DIR/<panel>.avif (or .png) replaces that panel's SVG art
 -- (camera moves and captions stay; rigs and SVG text do not apply to a plate).
--- ep1/plates holds the painted pilot's plates.
+-- ep1/plates holds the painted pilot's plates. DIR/plates.conf.mix may give a
+-- panel another panel's plate and EffectCraft effects ({"7.7": {from: "1.1",
+-- fx: ["Tint"]}}); a plated panel's data-overlay elements are drawn on top.
 -- local: Google TTS for every line (voices.mix, cached), every cue and bed
 --        synthesised in Mix (sound.mix), panel timing from the speech, and
 --        WORK_DIR/job.json (panels + av audio sources)
@@ -38,6 +40,10 @@ $data = json_parse(read_file($here .. "/panels.json"))
 $cast = load_data($here .. "/cast.conf.mix")
 $score = load_data($here .. "/score.conf.mix")
 $rigs = load_data($here .. "/rigs.conf.mix")
+$plate_conf = {}
+if $g.opts.plates != nil and is_file($g.opts.plates .. "/plates.conf.mix") then
+  $plate_conf = load_data($g.opts.plates .. "/plates.conf.mix")
+end
 
 fn wav_s($path)
   return (stat($path).size - 44) / (48000 * 2)
@@ -78,7 +84,7 @@ if $stage == "local" or $stage == "all" then
     $lines = []
     $t = $v.lead_s
     for $l in $voices[$p.id] ?? []
-      push($lines, {who: $l.who, text: re_replace($l.text, "^\\([^)]*\\)\\s*", ""), colour: $cast[$l.key].colour, at: $t})
+      push($lines, {who: $l.who, text: trim(re_replace(re_replace($l.text, "\\([^)]*\\)", ""), "\\s+", " ")), colour: $cast[$l.key].colour, at: $t})
       push($audio, {path: $l.wav, at_s: $at + $t, from_s: 0, to_s: $l.seconds, gain_db: 0, fade_in_s: 0, fade_out_s: 0})
       $t = $t + $l.seconds + $v.gap_s
     end
@@ -86,8 +92,9 @@ if $stage == "local" or $stage == "all" then
     $dur = frames(max($p.dur, $need))
     -- a painted plate replaces the SVG art
     $plate = nil
+    $look = $plate_conf[$p.id] ?? {}
     for $ext in [".avif", ".png"]
-      $src = ($g.opts.plates ?? "") .. "/" .. $p.id .. $ext
+      $src = ($g.opts.plates ?? "") .. "/" .. ($look.from ?? $p.id) .. $ext
       if $plate == nil and $g.opts.plates != nil and is_file($src) then
         mkdir($work .. "/plates")
         run_argv_must(["cp", $src, $work .. "/plates/" .. $p.id .. $ext])
@@ -119,7 +126,7 @@ if $stage == "local" or $stage == "all" then
       end
     end
     push($panels, {id: $p.id, scene: $p.scene, title: $titles[$p.scene], first: $p.scene != $prev_scene, start: $at, dur: $dur,
-      shot: $p.shot, camera: $p.camera, svg: $p.svg, layers: if $plate == nil then $p.layers else [] end, rig: $rig, plate: $plate, lines: $lines, cap_top: contains($score.cap_top, $p.id), bed: bed_kind($p)})
+      shot: $p.shot, camera: $p.camera, svg: $p.svg, layers: if $plate == nil then $p.layers else [] end, rig: $rig, plate: $plate, fx: if $plate != nil then $look.fx ?? [] else [] end, overlay: if $plate != nil then $p.overlay else nil end, lines: $lines, cap_top: contains($score.cap_top, $p.id), bed: bed_kind($p)})
     $prev_scene = $p.scene
     $at = $at + $dur
   end

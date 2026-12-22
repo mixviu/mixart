@@ -1,22 +1,75 @@
 #!/opt/mix/bin/mix
--- version: 0.1.0
+-- version: 0.2.0
 -- Welcome to MixViu, desk side: SVG -> AVIF still and 30 s AV1 WebM with
--- MixViu's own av (SVG input since mixviu/mixviu#901). No ffmpeg, no browser.
+-- MixViu's own av (SVG input since mixviu/mixviu#901, SVG text with --font
+-- since #905). No ffmpeg, no browser.
 --
---   mix render.mix WORK_DIR [--av PATH] [--quality N] [--qp N] [--speed N] [--cpu N]
+--   mix render.mix WORK_DIR [--av PATH] [--fonts DIR] [--quality N] [--qp N] [--speed N] [--cpu N]
 --
 -- WORK_DIR is welcome-ailien.mix's OUT_DIR. Writes there:
 --   welcome-ailien.avif      the still
 --   welcome-ailien.webm      30 s, 3840x2160, 30 fps, AV1, no audio track
 --   frames/                  900 PNG names: the still hard-linked, the blink frames rendered
 --   timeline.json, render.json (av's receipt), probe.txt
+-- The lettering is set in Inter 4.1 (SIL OFL 1.1). The fonts are pinned, not
+-- committed: this script fetches the release zip once into --fonts (default
+-- WORK_DIR/fonts), checks every sha256 below and hands both faces to av.
 -- The film is ONE frames segment with one keyframe interval of 30 s, so av
 -- codes it as a single chunk: one keyframe, then prediction (the identical
 -- frames cost almost nothing, the eleven blink frames a small eye patch).
-$g = getopt(args(), {av: {arg: true}, quality: {arg: true}, qp: {arg: true}, speed: {arg: true}, cpu: {arg: true}})
-if len($g.errors) > 0 or len($g.rest) != 1 then raise("USAGE", "render.mix WORK_DIR [--av PATH] [--quality N] [--qp N] [--speed N] [--cpu N]") end
+$g = getopt(args(), {av: {arg: true}, fonts: {arg: true}, quality: {arg: true}, qp: {arg: true}, speed: {arg: true}, cpu: {arg: true}})
+if len($g.errors) > 0 or len($g.rest) != 1 then raise("USAGE", "render.mix WORK_DIR [--av PATH] [--fonts DIR] [--quality N] [--qp N] [--speed N] [--cpu N]") end
 $work = realpath($g.rest[0])
 $av = $g.opts.av ?? (which("av") ?? "/opt/mix/bin/av")
+
+-- Inter 4.1 by Rasmus Andersson, https://github.com/rsms/inter (SIL OFL 1.1).
+$INTER = {
+  url: "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+  zip_sha256: "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+  faces: {
+    "extras/ttf/Inter-SemiBold.ttf": "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3",
+    "extras/ttf/Inter-Regular.ttf": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
+  }
+}
+
+-- Mix has no zip reader and no binary-file hash yet, so bsdtar and sha256sum
+-- do those two jobs at the edge.
+fn sha256($path) = split(trim(run_argv_must(["sha256sum", "--", $path])), " ")[0]
+
+fn fetch_inter($dir)
+  mkdir($dir, {parents: true})
+  $zip = path_join($dir, "Inter-4.1.zip")
+  if not is_file($zip) then
+    -- http_get_file does not follow redirects (GitHub release assets are
+    -- served by a 302), so follow up to five hops here. The sha256 check
+    -- below is what guards the file, whichever host served it.
+    $url = $INTER.url
+    $r = {status: 0}
+    for $hop in range(1, 5)
+      $r = http_get_file($url, $zip, {deadline: 600, max_bytes: 64000000})
+      if $r.status < 300 or $r.status >= 400 then break end
+      $loc = $r.headers.location
+      if type($loc) == "list" then $loc = $loc[0] end
+      if $loc == nil then raise("FONT", "HTTP " .. to_string($r.status) .. " from " .. $url .. " without a Location header") end
+      $url = $loc
+    end
+    if $r.status != 200 then raise("FONT", "fetching " .. $INTER.url .. " gave HTTP " .. to_string($r.status)) end
+  end
+  if sha256($zip) != $INTER.zip_sha256 then raise("FONT", $zip .. ": sha256 does not match the pinned Inter 4.1 release; delete it and run again") end
+  $paths = []
+  for $member in sort(keys($INTER.faces))
+    $file = path_join($dir, $member)
+    if not is_file($file) then run_argv_must(["bsdtar", "-x", "-f", $zip, "-C", $dir, $member]) end
+    if sha256($file) != $INTER.faces[$member] then raise("FONT", $file .. ": sha256 does not match the pinned face") end
+    push($paths, $file)
+  end
+  return $paths
+end
+
+$fonts = []
+for $f in fetch_inter($g.opts.fonts ?? path_join($work, "fonts"))
+  $fonts = concat($fonts, ["--font", $f])
+end
 $quality = $g.opts.quality ?? "90"
 $qp = to_number($g.opts.qp ?? "80")
 $speed = to_number($g.opts.speed ?? "6")
@@ -31,8 +84,8 @@ fn av($argv, $t)
 end
 
 $t0 = monotonic()
-av(["convert", path_join($work, "welcome-ailien.svg"), path_join($work, "welcome-ailien.avif"), "--size", $size, "--quality", $quality], 600)
-av(["convert", path_join($work, "welcome-ailien.svg"), path_join($work, "still.png"), "--size", $size], 600)
+av(concat(["convert", path_join($work, "welcome-ailien.svg"), path_join($work, "welcome-ailien.avif"), "--size", $size, "--quality", $quality], $fonts), 600)
+av(concat(["convert", path_join($work, "welcome-ailien.svg"), path_join($work, "still.png"), "--size", $size], $fonts), 600)
 print("still: " .. to_string(round(monotonic() - $t0, 1)) .. " s")
 
 $frames = path_join($work, "frames")
@@ -41,7 +94,7 @@ mkdir($frames)
 $special = {}
 for $f in $blink.frames
   $name = fmt("%03d", $f.frame)
-  av(["convert", path_join(path_join($work, "blink"), $name .. ".svg"), path_join($frames, "f" .. $name .. ".png"), "--size", $size], 600)
+  av(concat(["convert", path_join(path_join($work, "blink"), $name .. ".svg"), path_join($frames, "f" .. $name .. ".png"), "--size", $size], $fonts), 600)
   $special[$name] = true
 end
 $total = $blink.fps * $blink.duration_s

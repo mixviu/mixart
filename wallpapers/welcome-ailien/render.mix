@@ -1,5 +1,5 @@
 #!/opt/mix/bin/mix
--- version: 0.2.0
+-- version: 0.3.0
 -- Welcome to MixViu, desk side: SVG -> AVIF still and 30 s AV1 WebM with
 -- MixViu's own av (SVG input since mixviu/mixviu#901, SVG text with --font
 -- since #905). No ffmpeg, no browser.
@@ -15,8 +15,8 @@
 -- committed: this script fetches the release zip once into --fonts (default
 -- WORK_DIR/fonts), checks every sha256 below and hands both faces to av.
 -- The film is ONE frames segment with one keyframe interval of 30 s, so av
--- codes it as a single chunk: one keyframe, then prediction (the identical
--- frames cost almost nothing, the eleven blink frames a small eye patch).
+-- codes it as a single chunk. Hold identical pictures so playback only
+-- needs to decode the opening picture, the blink and the return to still.
 $g = getopt(args(), {av: {arg: true}, fonts: {arg: true}, quality: {arg: true}, qp: {arg: true}, speed: {arg: true}, cpu: {arg: true}})
 if len($g.errors) > 0 or len($g.rest) != 1 then raise("USAGE", "render.mix WORK_DIR [--av PATH] [--fonts DIR] [--quality N] [--qp N] [--speed N] [--cpu N]") end
 $work = realpath($g.rest[0])
@@ -106,7 +106,7 @@ print("frames: " .. to_string($total) .. " names, " .. to_string(len($blink.fram
 
 $timeline = {version: 1, duration_s: $blink.duration_s,
   video: {width: 3840, height: 2160, fps: 30, segments: [{frames: "frames", at_s: 0, duration_s: $blink.duration_s}]},
-  encode: {speed: $speed, qp: $qp, tile_cols: 4, tile_rows: 4, threads: $cpu, chunks: 1, keyint_s: $blink.duration_s}}
+  encode: {hold_identical: true, speed: $speed, qp: $qp, tile_cols: 4, tile_rows: 4, threads: $cpu, chunks: 1, keyint_s: $blink.duration_s}}
 write_file(path_join($work, "timeline.json"), json_encode($timeline, true))
 $t1 = monotonic()
 $receipt = av(["render", path_join($work, "timeline.json"), "--out", path_join($work, "welcome-ailien.webm"), "--cpu", to_string($cpu), "--mem", "10G"], 7200)
